@@ -246,3 +246,12 @@ legend{font-weight:600;font-size:15px;color:var(--mut);padding:0;margin-bottom:8
   .pips i{width:14px}.pips i:last-child{width:24px}
 }
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+/* Parcours : les films choisis, dans l'ordre, ceux qui mènent au pronostic en évidence */
+.path{list-style:none;margin:14px 0 0;padding:0;display:grid;gap:8px;counter-reset:step}
+.path li{display:grid;grid-template-columns:22px 56px minmax(0,1fr);gap:12px;align-items:center;padding:6px 8px;border-radius:12px;background:rgba(0,0,0,.18);border:1.5px solid transparent;counter-increment:step;opacity:.7}
+.path li::before{content:counter(step);font:400 18px/1 Anton,Impact,sans-serif;color:var(--mut);text-align:center}
+.path li.hit{opacity:1;border-color:var(--line)}
+.path li.hit::before{color:var(--gold)}
+.path .poster{box-shadow:0 4px 10px rgba(0,0,0,.4)}
+.path .t{display:block;font-weight:600}
+.path .meta{display:block;color:var(--mut);font-size:13px}
