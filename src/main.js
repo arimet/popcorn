@@ -18,7 +18,7 @@ const load = (k, d) => { try { return JSON.parse(localStorage.getItem(`${KEY}:${
 const save = (k, v) => { try { localStorage.setItem(`${KEY}:${k}`, JSON.stringify(v)) } catch {} };
 const seen = new Set(load('vus', []).filter(Number.isInteger));
 const saveSeen = () => save('vus', [...seen]);
-const prefs = Object.assign({ night: 'good', start: 'surprise', liked: null, styles: [], time: 0, kids: false }, load('prefs', {}));
+const prefs = Object.assign({ night: 'good', start: 'surprise', liked: null, styles: [], time: 0, kids: false, era: 0, french: false }, load('prefs', {}));
 const savePrefs = () => save('prefs', prefs);
 // Clé fournie au build (VITE_TMDB_KEY), sinon celle saisie dans ce navigateur
 const ENV_KEY = String(import.meta.env.VITE_TMDB_KEY || '').trim();
@@ -49,7 +49,7 @@ const STYLES = [
   { k: 'horreur', l: 'Horreur', g: [27] }, { k: 'sf', l: 'Science-fiction', g: [878] }, { k: 'fantastique', l: 'Fantastique', g: [14] },
   { k: 'romance', l: 'Romance', g: [10749] }, { k: 'drame', l: 'Drame', g: [18] }, { k: 'histoire', l: 'Guerre et histoire', g: [10752, 36] },
   { k: 'musical', l: 'Musical', g: [10402] }, { k: 'western', l: 'Western', g: [37] }, { k: 'docu', l: 'Documentaire', g: [99] },
-  { k: 'francais', l: 'Film français', lang: 'fr' }, { k: 'classique', l: 'Classique', before: '1989-12-31' }, { k: 'recent', l: 'Récent', after: RECENT }
+  { k: 'classique', l: 'Classique (avant 1990)', before: '1989-12-31' }
 ];
 
 
@@ -254,7 +254,7 @@ async function start() {
   try {
     await loadFilms();
     setProgress(.45);
-    const opts = { nanar, kids: prefs.kids, time: prefs.time, styles: st === 'style' ? prefs.styles.slice() : [] };
+    const opts = { nanar, kids: prefs.kids, time: prefs.time, era: prefs.era, french: prefs.french, styles: st === 'style' ? prefs.styles.filter(k => STYLES.some(x => x.k === k)) : [] };
     let near = null, note = '';
     if (st === 'film') {
       const li = DATA.byTmdb.get(prefs.liked.id);
@@ -351,16 +351,20 @@ function home() {
     </div></fieldset>
     <div class="panel" id="p-film"${start === 'film' ? '' : ' hidden'}>${filmPanel()}</div>
     <div class="panel" id="p-style"${prefs.start === 'style' ? '' : ' hidden'}>${stylePanel()}</div>
+    <fieldset><legend>Quelle époque ?</legend><div class="seg">
+      ${radio('era', 0, 'Peu importe')}${radio('era', 2010, 'Depuis 2010')}${radio('era', 2020, 'Depuis 2020')}
+    </div></fieldset>
     <fieldset><legend>Combien de temps ?</legend><div class="seg">
       ${radio('time', 0, 'Peu importe')}${radio('time', 120, '2 h max')}${radio('time', 105, '1 h 45 max')}
     </div></fieldset>
-    <label class="check"><input type="checkbox" id="kids"${prefs.kids ? ' checked' : ''}><span>Avec des enfants</span></label>
+    <div class="checks"><label class="check"><input type="checkbox" id="french"${prefs.french ? ' checked' : ''}><span>Que des films français</span></label>
+    <label class="check"><input type="checkbox" id="kids"${prefs.kids ? ' checked' : ''}><span>Avec des enfants</span></label></div>
     <div class="start">
       <button class="go" type="submit">${nanar ? 'Que le navet commence' : 'Lever le rideau'}</button>
       ${inGame ? '<button class="ghost" type="button" data-act="resume">Reprendre la partie</button>' : ''}
     </div>
     <p class="note">${seen.size ? `${seen.size} film${seen.size > 1 ? 's' : ''} déjà vu${seen.size > 1 ? 's' : ''}, écarté${seen.size > 1 ? 's' : ''} · <button type="button" class="link" data-act="reset-seen">Tout remettre en jeu</button> · ` : ''}<button type="button" class="link" data-act="key">Clé TMDB</button></p>
-    <p class="credit">Carte des goûts : <a href="https://grouplens.org/datasets/movielens/" target="_blank" rel="noopener noreferrer">MovieLens</a> (GroupLens, université du Minnesota), films sortis jusqu’en 2023. Fiches et affiches : <a href="https://www.themoviedb.org" target="_blank" rel="noopener noreferrer">TMDB</a>. Ce site utilise l’API TMDB sans être approuvé ni certifié par TMDB.</p>
+    <p class="credit">Carte des goûts : <a href="https://grouplens.org/datasets/movielens/" target="_blank" rel="noopener noreferrer">MovieLens</a> (GroupLens, université du Minnesota), complétée d’après TMDB pour les films récents et français. Fiches et affiches : <a href="https://www.themoviedb.org" target="_blank" rel="noopener noreferrer">TMDB</a>. Ce site utilise l’API TMDB sans être approuvé ni certifié par TMDB.</p>
   </form>
   <div class="seats" aria-hidden="true"></div>
 </section>`;
@@ -391,7 +395,7 @@ function setProgress(v) {
 }
 
 const tagList = ts => ts.map(t => esc(DATA.tagNames[t])).join(' · ');
-const styleNames = g => g.styles.map(k => STYLES.find(s => s.k === k)?.l.toLowerCase()).join(' et ');
+const styleNames = g => g.styles.map(k => STYLES.find(s => s.k === k)?.l.replace(/ \(.*\)/, '').toLowerCase()).join(' et ');
 function askText(g) {
   const [la, lb] = g.labels;
   const last = g.picks[g.picks.length - 1];
@@ -668,6 +672,8 @@ app.addEventListener('change', e => {
   if (t.name === 'night') { prefs.night = t.value; savePrefs(); render(); app.querySelector(`input[name=night][value=${t.value}]`)?.focus(); return }
   if (t.name === 'start') { prefs.start = t.value; app.querySelector('#p-film').hidden = t.value !== 'film'; app.querySelector('#p-style').hidden = t.value !== 'style'; if (t.value === 'film') app.querySelector('#q')?.focus() }
   else if (t.name === 'time') prefs.time = +t.value;
+  else if (t.name === 'era') prefs.era = +t.value;
+  else if (t.id === 'french') prefs.french = t.checked;
   else if (t.id === 'kids') prefs.kids = t.checked;
   else return;
   savePrefs();

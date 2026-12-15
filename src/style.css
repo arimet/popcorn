@@ -279,3 +279,4 @@ legend{font-weight:600;font-size:15px;color:var(--mut);padding:0;margin-bottom:8
 .path .x{display:grid;place-items:center;aspect-ratio:2/3;border-radius:6px;border:1.5px dashed var(--line);font-size:22px;color:var(--mut)}
 @keyframes pop{from{opacity:0;transform:scale(.6)}}
 @media (max-width:520px){.hud{gap:6px 14px;padding:8px 10px}.race b{font-size:24px}.vibe{font-size:12px}}
+.checks{display:flex;flex-wrap:wrap;gap:4px 28px}

@@ -35,7 +35,7 @@ export function loadData(j) {
   }
   const byTmdb = new Map(j.tmdb.map((id, i) => [id, i]));
   const lang = (j.lang || []).map(x => j.langs[x]);
-  return { n, k, T, guessed: new Set(j.nog || []), lang, runtime: j.runtime || [], vec, tag, tagNames: j.tags, tmdb: j.tmdb, title: j.title, year: j.year, genre: j.genre, note: j.note, votes: j.votes, byTmdb };
+  return { n, k, T, guessed: new Set(j.nog || []), est: new Set(j.est || []), lang, runtime: j.runtime || [], vec, tag, tagNames: j.tags, tmdb: j.tmdb, title: j.title, year: j.year, genre: j.genre, note: j.note, votes: j.votes, byTmdb };
 }
 
 const dotv = (D, i, u) => { let s = 0; const o = i * D.k; for (let d = 0; d < D.k; d++) s += D.vec[o + d] * u[d]; return s };
@@ -45,7 +45,7 @@ export const cosine = (D, i, j) => { let s = 0; for (let d = 0; d < D.k; d++) s 
 
 // Les films en jeu selon les réglages : bon film ou nanar, style, enfants
 export function newGame(D, opts) {
-  const { nanar = false, styles = [], kids = false, liked = -1, time = 0 } = opts;
+  const { nanar = false, styles = [], kids = false, liked = -1, time = 0, era = 0, french = false } = opts;
   const okStyle = (i, s) => {
     const r = STYLE_RULES[s];
     if (!r) return true;
@@ -61,6 +61,7 @@ export function newGame(D, opts) {
     // Pas de courts ni moyens métrages, pas de documentaires sauf si on les demande
     if ((D.runtime[i] && D.runtime[i] < 60) || ((D.genre[i] & G('Documentary')) && !styles.includes('docu'))) continue;
     if (kids && !kidsFit(D, i)) continue;
+    if ((era && D.year[i] < era) || (french && D.lang[i] !== 'fr')) continue;
     base.push(i);
   }
   let pool = base;
@@ -84,7 +85,10 @@ export function newGame(D, opts) {
 }
 
 // Ce qu'on sait d'avance d'un film : sa note, et un léger malus pour les énormes succès (déjà vus par tout le monde)
-const prior = (D, g, i, final) => (g.nanar ? .35 * (5.6 - D.note[i]) : .35 * (D.note[i] - 7)) - (final && !g.nanar ? .22 * Math.max(0, Math.log10(D.votes[i]) - 3.9) : 0);
+// Pour un bon film, léger avantage aux films récents (on cherche le film de ce soir, pas seulement un classique)
+const fresh = (D, i) => Math.min(1, Math.max(0, (D.year[i] - 1990) / 30));
+const RECENCY = .25;
+const prior = (D, g, i, final) => (g.nanar ? .35 * (5.6 - D.note[i]) : .35 * (D.note[i] - 7)) + (final && !g.nanar ? RECENCY * fresh(D, i) - .22 * Math.max(0, Math.log10(D.votes[i]) - 3.9) : 0);
 export const score = (D, g, i, final) => dotv(D, i, g.u) + prior(D, g, i, final);
 
 // Combien de films restent vraiment en course (nombre effectif, à la manière d'Akinator)

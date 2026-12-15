@@ -16,9 +16,11 @@ Les recommandations « films similaires » de TMDB se sont révélées trop appr
 - **Une carte des goûts** (filtrage collaboratif) : une décomposition en valeurs singulières (type PureSVD) des 32 millions de notes de [MovieLens 32M](https://grouplens.org/datasets/movielens/) place environ 6 000 films dans un espace à 24 dimensions. Deux films proches plaisent aux mêmes spectateurs. Le premier axe, qui mesure surtout l'adhésion générale, est retiré : la qualité est gérée à part, par la note.
 - **Des duels plutôt que des notes** : l'élicitation par choix dans l'espace latent (Loepp, Hussein et Ziegler, [CHI 2014](https://interactivesystems.info/publications/choice-based-preference-elicitation-for-collaborative-filtering-recommender-systems)) demande moins d'effort que noter des films et satisfait davantage (Graus et Willemsen, RecSys 2015). Chaque choix déplace votre position sur la carte (mise à jour de type Bradley-Terry). Chaque duel est choisi pour couper en deux les films encore en course, à la manière du questionnaire par paires de Sepliarskaia et al. (RecSys 2018).
 - **Des étiquettes lisibles** : le [Tag Genome](https://files.grouplens.org/datasets/tag-genome/) de MovieLens donne, pour chaque film, la pertinence de 103 traits (sombre, drôle, tendu…). Ils décrivent ce qui oppose les deux films d'un duel et expliquent le pronostic. Les films récents absents du Tag Genome héritent des traits de leurs voisins sur la carte.
-- **Pas les films que tout le monde a vus** : les duels montrent des films connus, pour qu'on puisse les juger, mais le pronostic pénalise les énormes succès.
+- **Films récents et français** : MovieLens s'arrête en 2023 et compte peu de films français. Environ 2 300 films (sortis depuis 2023, ou français de toutes époques) sont ajoutés d'après leur fiche TMDB, par une méthode de démarrage à froid (Gantner et al., « Learning Attribute-to-Feature Mappings for Cold-Start Recommendations », ICDM 2010). Un modèle appris sur les films déjà placés prédit leur position et leurs traits à partir de leurs mots-clés, genres, réalisation, scénario, distribution, studios, pays, langue et époque. Chaque film est ensuite placé au milieu des vrais films dont il est le plus proche. Testée sur des films déjà placés, la position prédite est assez proche de la vraie (cosinus moyen 0,62, contre environ 0,05 au hasard), mais moins sûre qu'une position apprise de vraies notes. Leur note est déduite de la note TMDB, ramenée vers la moyenne quand il y a peu de votes. Les films recommandés par TMDB, testés aussi, dégradaient la prédiction.
+- **Pas les films que tout le monde a vus** : les duels montrent des films connus, pour qu'on puisse les juger, mais le pronostic pénalise les énormes succès. Il donne aussi un léger avantage aux films récents.
+- **Réglages** : époque (peu importe, depuis 2010, depuis 2020) et « Que des films français ».
 
-Les données sont construites hors ligne par `scripts/build_data.py` (MovieLens 32M et 25M), puis `scripts/tmdb_meta.py` (langue originale et durée, d'après TMDB), dans `public/data/films.json`. Ce fichier ne contient que des données dérivées (positions sur la carte, notes moyennes, traits résumés), pas les notes individuelles. Le catalogue s'arrête aux films sortis en 2023 (fin de MovieLens 32M).
+Les données sont construites hors ligne dans `public/data/films.json` : `scripts/build_data.py` (MovieLens 32M et 25M), `scripts/tmdb_meta.py` (langue originale et durée), puis `scripts/tmdb_fetch.py` et `scripts/extend_catalog.py` (films récents et français, d'après TMDB). Ce fichier ne contient que des données dérivées (positions sur la carte, notes moyennes, traits résumés), pas les notes individuelles. 
 
 MovieLens est réservé à un usage non commercial. Citation : F. Maxwell Harper et Joseph A. Konstan, « The MovieLens Datasets: History and Context », *ACM Transactions on Interactive Intelligent Systems* 5(4), 2015.
 
@@ -45,6 +47,8 @@ Reconstruire les données (après avoir téléchargé MovieLens 32M et 25M) :
 ```sh
 python3 scripts/build_data.py ml-32m ml-25m public/data/films.json
 VITE_TMDB_KEY=… python3 scripts/tmdb_meta.py public/data/films.json tmdb_cache.json
+VITE_TMDB_KEY=… python3 scripts/tmdb_fetch.py public/data/films.json tmdb_full.jsonl
+python3 scripts/extend_catalog.py public/data/films.json tmdb_full.jsonl   # --eval pour mesurer la précision
 ```
 
 Déploiement : chaque push sur `main` construit le site et le publie sur GitHub Pages (Settings, Pages, Source : GitHub Actions).
