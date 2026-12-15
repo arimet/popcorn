@@ -20,7 +20,7 @@ export const STYLE_RULES = {
 const KIDS_NO = G('Horror') | G('Crime') | G('Thriller') | G('War') | G('Film-Noir');
 // Étiquettes d'ambiance (sombre, drôle, tendu…) : elles décrivent mieux un duel que les thèmes (prison, espace…)
 const MOOD = new Set([...Array(38).keys(), 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 78, 79, 97]);
-const NOLABEL = new Set([16, 32, 37, 98]); // culte, nanar culte, grande BO, indé : pas des envies
+const NOLABEL = new Set([16, 32, 37, 52, 98]); // culte, nanar culte, grande BO, « family » (ambigu), indé : pas des envies
 
 export function loadData(j) {
   const n = j.tmdb.length, k = j.k, T = j.tags.length;
