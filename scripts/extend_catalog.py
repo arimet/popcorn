@@ -4,7 +4,7 @@
 # et les films que TMDB leur associe. Cf. Gantner et al., « Learning Attribute-to-Feature Mappings for
 # Cold-Start Recommendations », ICDM 2010.
 # Usage : python3 scripts/extend_catalog.py public/data/films.json cache.jsonl [--eval]
-import json, sys, base64, math, collections
+import json, sys, base64, math, collections, datetime
 import numpy as np, scipy.sparse as sp
 from sklearn.linear_model import Ridge
 
@@ -132,8 +132,11 @@ for k, t in enumerate(new):
     data['tmdb'].append(t); data['title'].append(d['title']); data['year'].append(int(d['date'][:4]))
     data['genre'].append(sum(1 << G.index(TM[g]) for g in d['genres'] if g in TM))
     # Note ramenée vers la moyenne quand il y a peu de votes (un film vu par quelques fans n'a pas 8,5)
+    # Les tout premiers votes d'un film qui sort sont souvent enthousiastes : ramené plus fort pendant sa première année
     raw = float(cn @ [1, d['va'], math.log10(max(d['vc'], 1))])
-    data['note'].append(round((d['vc'] * raw + 400 * 6.6) / (d['vc'] + 400), 2))
+    age = (datetime.date.today() - datetime.date.fromisoformat(d['date'])).days / 365
+    C = 400 * (1 + 3 * max(0, 1 - age))
+    data['note'].append(round((d['vc'] * raw + C * 6.6) / (d['vc'] + C), 2))
     data['votes'].append(int(10 ** (cv @ [1, math.log10(max(d['vc'], 1))])))
     if d['lang'] not in data['langs']: data['langs'].append(d['lang'])
     data['lang'].append(data['langs'].index(d['lang'])); data['runtime'].append(d['runtime'])

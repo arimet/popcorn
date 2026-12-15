@@ -62,6 +62,8 @@ export function newGame(D, opts) {
     if ((D.runtime[i] && D.runtime[i] < 60) || ((D.genre[i] & G('Documentary')) && !styles.includes('docu'))) continue;
     if (kids && !kidsFit(D, i)) continue;
     if ((era && D.year[i] < era) || (french && D.lang[i] !== 'fr')) continue;
+    // Un genre choisi (comédie, aventure…) sans enfants : pas de dessins animés pour petits, sauf si on demande l'animation
+    if (styles.length && !kids && !styles.includes('animation') && (D.genre[i] & G('Children'))) continue;
     base.push(i);
   }
   let pool = base;
@@ -199,4 +201,29 @@ export function sharedTags(D, g, i, n = 3) {
   const own = Array.from({ length: D.T }, (_, t) => t).filter(t => !NOLABEL.has(t) && (MOOD.has(t) || !D.guessed.has(i)) && tg(D, i, t) >= 8).sort((a, b) => tg(D, i, b) - tg(D, i, a));
   const inDna = own.filter(t => dna.includes(t));
   return [...inDna, ...own.filter(t => !inDna.includes(t))].slice(0, n);
+}
+
+// Suggestions directes, sans duels : les films les mieux placés, en variant les ambiances
+// (un film très proche d'un film déjà retenu recule dans la liste)
+// w règle le poids de la note face à la proximité (à partir d'un film, la proximité doit primer)
+export function suggest(D, g, seen = new Set(), n = 80, w = 1) {
+  const cand = ranking(D, g, seen, 400), sc = cand.map(i => { const d = dotv(D, i, g.u); return d + w * (score(D, g, i, true) - d) });
+  const out = [], used = new Array(cand.length).fill(false), near = new Float32Array(cand.length);
+  while (out.length < n && out.length < cand.length) {
+    let best = -1, bs = -Infinity;
+    for (let k = 0; k < cand.length; k++) {
+      if (used[k]) continue;
+      const s = sc[k] - .9 * Math.max(0, near[k] - .55);
+      if (s > bs) { bs = s; best = k }
+    }
+    used[best] = true; out.push(cand[best]);
+    for (let k = 0; k < cand.length; k++) if (!used[k]) near[k] = Math.max(near[k], cosine(D, cand[k], cand[best]));
+  }
+  return out;
+}
+// Traits forts communs à deux films
+export function commonTags(D, a, b, n = 3) {
+  const out = [];
+  for (let t = 0; t < D.T; t++) { const x = tg(D, a, t), y = tg(D, b, t); if (x >= 7 && y >= 7 && !NOLABEL.has(t) && (MOOD.has(t) || (!D.guessed.has(a) && !D.guessed.has(b)))) out.push([t, Math.min(x, y)]) }
+  return out.sort((p, q) => q[1] - p[1]).slice(0, n).map(p => p[0]);
 }

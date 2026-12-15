@@ -7,7 +7,9 @@ Six duels d'affiches pour deviner le film de ce soir.
 3. **Six duels.** Chaque duel oppose deux films de votre coin de cinéma qui n'ont pas la même ambiance, affichée sur chaque carte : « plutôt sombre · tendu ou drôle · décalé ? ». Un compteur montre combien de films sont encore en course, et l'« ADN » de la soirée se remplit des traits que vous choisissez.
 4. **Le pronostic.** Le dernier film en course, jamais montré pendant la partie, avec un score de compatibilité, ce qui colle à votre soirée, le film de votre parcours dont il est le plus proche, où le voir en France et la bande-annonce. « Déjà vu » ou « Pas convaincus » passent au suivant.
 
-Filtres de durée et « Avec des enfants ».
+**Suggestions directes**, sans duels : à partir d'un film, la liste des films les plus proches sur la carte des goûts, avec leur % de proximité ; à partir d'un genre (ou sans point de départ), les films les mieux notés. Les listes varient les ambiances : un film trop proche d'un film déjà retenu recule. Chaque film a sa fiche (résumé, traits en commun, où le voir, bande-annonce), et un bouton permet d'affiner en six duels.
+
+Filtres : époque, durée, films français, « Avec des enfants ».
 
 ## L'algorithme
 

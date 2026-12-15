@@ -244,48 +244,70 @@ async function resolve(g, i) {
   if (!(await setDuel(g))) return finish(g);
 }
 
-async function start() {
-  if (busy) return;
+// Prépare une partie (ou une liste de suggestions) : réglages, point de départ, position de départ sur la carte
+async function makeGame() {
   const nanar = prefs.night === 'nanar', st = nanar && prefs.start === 'film' ? 'surprise' : prefs.start;
-  if (st === 'film' && !prefs.liked) { toast('Cherchez d’abord un film que vous avez aimé.'); app.querySelector('#q')?.focus(); return }
-  if (st === 'style' && !prefs.styles.length) { toast('Choisissez au moins un style.'); return }
+  if (st === 'film' && !prefs.liked) { toast('Cherchez d’abord un film que vous avez aimé.'); app.querySelector('#q')?.focus(); return null }
+  if (st === 'style' && !prefs.styles.filter(k => STYLES.some(x => x.k === k)).length) { toast('Choisissez au moins un genre.'); return null }
+  await loadFilms();
+  setProgress(.45);
+  const opts = { nanar, kids: prefs.kids, time: prefs.time, era: prefs.era, french: prefs.french, styles: st === 'style' ? prefs.styles.filter(k => STYLES.some(x => x.k === k)) : [] };
+  let near = null, note = '';
+  if (st === 'film') {
+    const li = DATA.byTmdb.get(prefs.liked.id);
+    if (li !== undefined) opts.liked = li;
+    else {
+      // Film absent de la carte : on part des autres films de la même réalisation, sinon de ceux que TMDB lui associe
+      const recs = async id => (await Promise.all(['recommendations', 'similar'].map(k => api(`/movie/${id}/${k}`).catch(okFilm)))).flatMap(r => r?.results || []);
+      const onMap = list => [...new Set(list.map(x => DATA.byTmdb.get(x.id)).filter(i => i !== undefined))];
+      const cr = await api(`/movie/${prefs.liked.id}/credits`).catch(okFilm);
+      const dirs = (cr?.crew || []).filter(c => c.job === 'Director').slice(0, 2);
+      const by = (await Promise.all(dirs.map(d => api(`/person/${d.id}/movie_credits`).catch(okFilm)))).flatMap(r => (r?.crew || []).filter(c => c.job === 'Director'));
+      near = onMap(by);
+      if (!near.length) near = onMap(await recs(prefs.liked.id)).slice(0, 6);
+      if (!near.length) note = `« ${nice(prefs.liked.t)} » n’est pas sur notre carte des goûts : on part de zéro.`;
+    }
+  }
+  const g = Object.assign(E.newGame(DATA, opts), { start: st, styles: opts.styles, kids: prefs.kids, time: prefs.time, era: prefs.era, french: prefs.french, likedInfo: st === 'film' ? { ...prefs.liked } : null, fresh: [], note });
+  if (near?.length) {
+    for (const i of near) for (let d = 0; d < DATA.k; d++) g.u[d] += DATA.vec[i * DATA.k + d];
+    const nu = Math.hypot(...g.u) || 1;
+    for (let d = 0; d < DATA.k; d++) g.u[d] *= 2.2 / nu;
+  }
+  if (g.ans.length < 5) { toast('Pas assez de films pour ces critères. Essayez un autre genre ou moins de filtres.'); return null }
+  g.total = g.ans.length;
+  return g;
+}
+async function launch(kind) {
+  if (busy) return;
   busy = true; S = null; view = 'loading'; progress = .1; render();
-  const stop = msg => { view = null; render(); toast(msg) };
   try {
-    await loadFilms();
-    setProgress(.45);
-    const opts = { nanar, kids: prefs.kids, time: prefs.time, era: prefs.era, french: prefs.french, styles: st === 'style' ? prefs.styles.filter(k => STYLES.some(x => x.k === k)) : [] };
-    let near = null, note = '';
-    if (st === 'film') {
-      const li = DATA.byTmdb.get(prefs.liked.id);
-      if (li !== undefined) opts.liked = li;
-      else {
-        // Film absent de la carte (trop récent ou trop peu noté) : on part des films que TMDB lui associe
-        const recs = async id => (await Promise.all(['recommendations', 'similar'].map(k => api(`/movie/${id}/${k}`).catch(okFilm)))).flatMap(r => r?.results || []);
-        const onMap = list => [...new Set(list.map(x => DATA.byTmdb.get(x.id)).filter(i => i !== undefined))];
-        // Le meilleur indice : les autres films de la même réalisation ; sinon, ceux que TMDB lui associe
-        const cr = await api(`/movie/${prefs.liked.id}/credits`).catch(okFilm);
-        const dirs = (cr?.crew || []).filter(c => c.job === 'Director').slice(0, 2);
-        const by = (await Promise.all(dirs.map(d => api(`/person/${d.id}/movie_credits`).catch(okFilm)))).flatMap(r => (r?.crew || []).filter(c => c.job === 'Director'));
-        near = onMap(by);
-        if (!near.length) near = onMap(await recs(prefs.liked.id)).slice(0, 6);
-        if (!near.length) note = `« ${nice(prefs.liked.t)} » n’est pas sur notre carte des goûts : on part de zéro.`;
-      }
-    }
-    const g = Object.assign(E.newGame(DATA, opts), { start: st, styles: opts.styles, kids: prefs.kids, time: prefs.time, likedInfo: st === 'film' ? { ...prefs.liked } : null, screen: 'duel', fresh: [] });
-    if (near?.length) {
-      for (const i of near) for (let d = 0; d < DATA.k; d++) g.u[d] += DATA.vec[i * DATA.k + d];
-      const nu = Math.hypot(...g.u) || 1;
-      for (let d = 0; d < DATA.k; d++) g.u[d] *= 2.2 / nu;
-    }
-    if (g.ans.length < 5) return stop('Pas assez de films pour ces critères. Essayez un autre style ou sans filtre.');
-    g.total = g.ans.length; g.race = g.total;
+    const g = await makeGame();
+    if (!g) { view = null; render(); return }
     setProgress(.7);
-    if (!(await setDuel(g))) return stop('Pas assez de films pour ces critères. Essayez sans filtre ou un autre point de départ.');
-    hist.length = 0; view = null; S = g; render();
-    if (note) toast(note);
-  } catch (e) { view = null; render(); fail(e, start) }
+    if (kind === 'direct') {
+      g.list = E.suggest(DATA, g, seenIdx(), 90, g.likedInfo ? .35 : 1); g.items = []; g.ptr = 0; g.screen = 'list';
+      await fillList(g, 12);
+      if (!g.items.length) throw new NoFilm();
+    } else {
+      g.race = g.total; g.screen = 'duel';
+      if (!(await setDuel(g))) { view = null; render(); toast('Pas assez de films pour ces critères. Essayez moins de filtres ou un autre point de départ.'); return }
+      hist.length = 0;
+    }
+    view = null; S = g; render();
+    if (g.note) toast(g.note);
+  } catch (e) { view = null; render(); fail(e, () => launch(kind)) }
   finally { busy = false }
+}
+const start = () => launch('duels');
+// Suggestions directes : on vérifie sur TMDB (fiche, durée, public) jusqu'à avoir assez de films à montrer
+async function fillList(g, want) {
+  while (g.items.length < want && g.ptr < g.list.length) {
+    const batch = g.list.slice(g.ptr, g.ptr + 8).map(F);
+    g.ptr += batch.length;
+    await Promise.all(batch.map(f => enrich(f).catch(okFilm)));
+    for (const f of batch) if (f.gn && !f.tv && valid(g, f) && !seen.has(f.id)) g.items.push(f.i);
+  }
 }
 function fail(e, retry) {
   if (e instanceof KeyError) { S = null; view = 'key'; keyMsg = 'TMDB a refusé la clé. Vérifiez-la ou collez-en une autre.'; render(); return }
@@ -310,8 +332,9 @@ async function loadDemo() {
     for (let t = 0; t < 300; t++) {
       const c = big[Math.floor(Math.random() * big.length)];
       if (c === a || !E.contrast(DATA, a, c, 1).length || !E.contrast(DATA, c, a, 1).length) continue;
+      // Voisins, mais pas deux épisodes d'une même saga
       const s = E.cosine(DATA, a, c);
-      if (s > bs) { bs = s; b = c }
+      if (s > bs && s < .85 && DATA.title[a].slice(0, 6) !== DATA.title[c].slice(0, 6)) { bs = s; b = c }
     }
     demo = await Promise.all([F(a), F(b)].map(enrich));
     const st = app.querySelector('.stage');
@@ -323,51 +346,58 @@ const radio = (nm, v, label, sub) => `<label><input type="radio" name="${nm}" va
 
 function filmPanel() {
   const l = prefs.liked;
-  if (l) return `<div class="liked">${l.poster ? `<img src="${IMG}w92${esc(l.poster)}" alt="">` : '<span></span>'}<span><b>${esc(nice(l.t))}</b><small>${l.y || ''} · on part de son voisinage</small></span><button type="button" class="ghost" data-act="unlike">Changer</button></div>`;
+  if (l) return `<div class="liked">${l.poster ? `<img src="${IMG}w92${esc(l.poster)}" alt="">` : '<span></span>'}<span><b>${esc(nice(l.t))}</b><small>${l.y || ''}</small></span><button type="button" class="ghost" data-act="unlike">Changer</button></div>`;
   return `<input id="q" class="field" type="search" placeholder="Titre d’un film que vous avez aimé" autocomplete="off" aria-label="Rechercher un film" aria-controls="sugg"><div id="sugg" class="sugg" aria-live="polite"></div>`;
 }
 function stylePanel() {
   const full = prefs.styles.length >= 2;
-  return `<div class="chips">${STYLES.map(s => { const on = prefs.styles.includes(s.k); return `<button type="button" class="chipbtn" data-act="style" data-k="${s.k}" aria-pressed="${on}"${full && !on ? ' disabled' : ''}>${s.l}</button>` }).join('')}</div><p class="hint">Un ou deux styles. Avec deux, on cherche d’abord les films qui cochent les deux.</p>`;
+  return `<div class="chips">${STYLES.map(s => { const on = prefs.styles.includes(s.k); return `<button type="button" class="chipbtn" data-act="style" data-k="${s.k}" aria-pressed="${on}"${full && !on ? ' disabled' : ''}>${s.l}</button>` }).join('')}</div><p class="hint">Un ou deux genres. Avec deux, on cherche d’abord les films qui cochent les deux.</p>`;
 }
+const pill = (nm, v, label) => `<label class="pill"><input type="radio" name="${nm}" value="${v}"${String(prefs[nm]) === String(v) ? ' checked' : ''}><span>${label}</span></label>`;
+const pillCheck = (id, label) => `<label class="pill"><input type="checkbox" id="${id}"${prefs[id] ? ' checked' : ''}><span>${label}</span></label>`;
+const RESUME = { duel: 'Reprendre la partie', reveal: 'Revoir le pronostic', list: 'Revoir les suggestions', fiche: 'Revoir les suggestions' };
 function home() {
-  const inGame = S && S.screen === 'home' && S.picks.length > 0;
+  const back = S && S.screen === 'home' && S.prev ? RESUME[S.prev] : '';
   const nanar = prefs.night === 'nanar', start = nanar && prefs.start === 'film' ? 'surprise' : prefs.start;
   return `<section class="home">
   <div class="intro">
     <h1>Popcorn</h1>
-    <p class="lede">Six duels d’affiches pour deviner le film de ce soir. Chaque duel oppose deux films de votre coin de cinéma qui n’ont pas la même ambiance : sombre ou drôle, tendu ou contemplatif. À chaque choix, des centaines de films sortent de la course. Le dernier en lice est notre pronostic.</p>
+    <p class="lede">Le film de ce soir, en six duels d’affiches. Ou tout de suite, à partir d’un film ou d’un genre.</p>
+    <div class="stage" aria-hidden="true">${stage()}</div>
+    <ol class="how">
+      <li><span><b>Six duels.</b> Deux films de votre coin de cinéma, deux ambiances : sombre ou drôle, tendu ou contemplatif.</span></li>
+      <li><span><b>Des centaines de films sortent de la course</b> à chaque choix.</span></li>
+      <li><span><b>Le dernier en lice</b> est notre pronostic, avec où le voir.</span></li>
+    </ol>
   </div>
-  <div class="stage" aria-hidden="true">${stage()}</div>
-  <form id="setup">
-    <fieldset><legend>Ce soir, on veut…</legend><div class="seg">
+  <form id="setup" class="setup">
+    <fieldset class="step"><legend><span class="num">1</span>Ce soir, on veut…</legend><div class="seg seg2">
       ${radio('night', 'good', 'Un bon film', 'Noté 7/10 ou plus')}
       ${radio('night', 'nanar', 'Un nanar', 'Les ratés cultes')}
     </div></fieldset>
-    <fieldset><legend>Par où on commence ?</legend><div class="seg${nanar ? '' : ' seg3'}">
-      ${nanar ? '' : radio('start', 'film', 'Un film qu’on a aimé', 'On part de son voisinage')}
-      ${radio('start', 'style', 'Un style', nanar ? 'Action, SF, horreur…' : 'Comédie, thriller, SF…')}
-      ${radio('start', 'surprise', 'Surprends-nous', 'Tous les styles')}
-    </div></fieldset>
-    <div class="panel" id="p-film"${start === 'film' ? '' : ' hidden'}>${filmPanel()}</div>
-    <div class="panel" id="p-style"${prefs.start === 'style' ? '' : ' hidden'}>${stylePanel()}</div>
-    <fieldset><legend>Quelle époque ?</legend><div class="seg">
-      ${radio('era', 0, 'Peu importe')}${radio('era', 2010, 'Depuis 2010')}${radio('era', 2020, 'Depuis 2020')}
-    </div></fieldset>
-    <fieldset><legend>Combien de temps ?</legend><div class="seg">
-      ${radio('time', 0, 'Peu importe')}${radio('time', 120, '2 h max')}${radio('time', 105, '1 h 45 max')}
-    </div></fieldset>
-    <div class="checks"><label class="check"><input type="checkbox" id="french"${prefs.french ? ' checked' : ''}><span>Que des films français</span></label>
-    <label class="check"><input type="checkbox" id="kids"${prefs.kids ? ' checked' : ''}><span>Avec des enfants</span></label></div>
-    <div class="start">
-      <button class="go" type="submit">${nanar ? 'Que le navet commence' : 'Lever le rideau'}</button>
-      ${inGame ? '<button class="ghost" type="button" data-act="resume">Reprendre la partie</button>' : ''}
+    <fieldset class="step"><legend><span class="num">2</span>On part de…</legend><div class="seg ${nanar ? 'seg2' : 'seg3'}">
+      ${nanar ? '' : radio('start', 'film', 'Un film', 'Qu’on a aimé')}
+      ${radio('start', 'style', 'Un genre', nanar ? 'Action, SF…' : 'Comédie, polar…')}
+      ${radio('start', 'surprise', 'Surprends-nous', 'Tous les genres')}
     </div>
-    <p class="note">${seen.size ? `${seen.size} film${seen.size > 1 ? 's' : ''} déjà vu${seen.size > 1 ? 's' : ''}, écarté${seen.size > 1 ? 's' : ''} · <button type="button" class="link" data-act="reset-seen">Tout remettre en jeu</button> · ` : ''}<button type="button" class="link" data-act="key">Clé TMDB</button></p>
-    <p class="credit">Carte des goûts : <a href="https://grouplens.org/datasets/movielens/" target="_blank" rel="noopener noreferrer">MovieLens</a> (GroupLens, université du Minnesota), complétée d’après TMDB pour les films récents et français. Fiches et affiches : <a href="https://www.themoviedb.org" target="_blank" rel="noopener noreferrer">TMDB</a>. Ce site utilise l’API TMDB sans être approuvé ni certifié par TMDB.</p>
+    <div class="panel" id="p-film"${start === 'film' ? '' : ' hidden'}>${filmPanel()}</div>
+    <div class="panel" id="p-style"${start === 'style' ? '' : ' hidden'}>${stylePanel()}</div></fieldset>
+    <fieldset class="step"><legend><span class="num">3</span>Filtres</legend><div class="filters">
+      <div class="frow"><span class="flab">Époque</span><div class="pills">${pill('era', 0, 'Toutes')}${pill('era', 2010, 'Depuis 2010')}${pill('era', 2020, 'Depuis 2020')}</div></div>
+      <div class="frow"><span class="flab">Durée</span><div class="pills">${pill('time', 0, 'Peu importe')}${pill('time', 120, '2 h max')}${pill('time', 105, '1 h 45 max')}</div></div>
+      <div class="frow"><span class="flab">Options</span><div class="pills">${pillCheck('french', 'Films français')}${pillCheck('kids', 'Avec des enfants')}</div></div>
+    </div></fieldset>
+    <div class="actions">
+      <button class="go" type="submit">${nanar ? 'Que le navet commence' : 'Lancer les 6 duels'}</button>
+      <button class="ghost big" type="button" data-act="direct">Suggestions directes</button>
+    </div>
+    ${back ? `<button class="link resume" type="button" data-act="resume">${back}</button>` : ''}
   </form>
-  <div class="seats" aria-hidden="true"></div>
-</section>`;
+</section>
+<footer class="site-foot">
+  <p class="note">${seen.size ? `${seen.size} film${seen.size > 1 ? 's' : ''} déjà vu${seen.size > 1 ? 's' : ''}, écarté${seen.size > 1 ? 's' : ''} · <button type="button" class="link" data-act="reset-seen">Tout remettre en jeu</button> · ` : ''}<button type="button" class="link" data-act="key">Clé TMDB</button></p>
+  <p class="credit">Carte des goûts : <a href="https://grouplens.org/datasets/movielens/" target="_blank" rel="noopener noreferrer">MovieLens</a> (GroupLens, université du Minnesota), complétée d’après TMDB pour les films récents et français. Fiches et affiches : <a href="https://www.themoviedb.org" target="_blank" rel="noopener noreferrer">TMDB</a>. Ce site utilise l’API TMDB sans être approuvé ni certifié par TMDB.</p>
+</footer>`;
 }
 
 function keyScreen() {
@@ -430,7 +460,7 @@ function duel(g) {
   <header class="bar">
     <button class="ghost" type="button" data-act="back"${hist.length ? '' : ' disabled'}>Retour</button>
     <div class="round"><strong>Duel ${g.round + 1} sur ${E.TOTAL}</strong><div class="pips" aria-hidden="true">${pips}</div></div>
-    <button class="ghost" type="button" data-act="quit">Quitter</button>
+    <span></span>
   </header>
   <div class="hud">
     <p class="race"><b data-from="${g.racePrev || g.race}" data-to="${g.race}">${fmt(g.race)}</b> <span>film${g.race > 1 ? 's' : ''} encore en course</span></p>
@@ -487,7 +517,7 @@ function watchHTML(f) {
 }
 function fillWatch(i) {
   const el = app.querySelector('#watch');
-  if (el && S && S.screen === 'reveal' && S.cur === i) el.innerHTML = watchHTML(F(i));
+  if (el && S && (S.screen === 'reveal' || S.screen === 'fiche') && S.cur === i) el.innerHTML = watchHTML(F(i));
 }
 
 function pathHTML(g) {
@@ -545,12 +575,72 @@ function reveal(g) {
 </section>`;
 }
 
+// Barre du haut, sur tous les écrans sauf l'accueil
+const topbar = scr => `<header class="top"><button class="brand" type="button" data-act="home" aria-label="Popcorn, retour à l’accueil">Popcorn</button>${scr === 'key' && !apiKey ? '' : '<button class="ghost sm" type="button" data-act="home">Accueil</button>'}</header>`;
+
+// Suggestions directes
+const filtersLine = g => [g.nanar ? 'Nanars' : 'Bons films', g.era ? `depuis ${g.era}` : '', g.french ? 'français' : '', g.time ? `${dur(g.time).replace(' 00', '')} max` : '', g.kids ? 'avec des enfants' : ''].filter(Boolean).join(' · ');
+function listTitle(g) {
+  if (g.likedInfo) return `Si vous avez aimé <b>${esc(nice(g.likedInfo.t))}</b>`;
+  if (g.start === 'style') return `Côté <b>${esc(styleNames(g))}</b>`;
+  return g.nanar ? 'Nos nanars préférés' : 'Notre sélection';
+}
+const likedIdx = g => g.liked >= 0 ? g.liked : -1;
+function tileTags(g, i) {
+  const li = likedIdx(g), ts = li >= 0 ? E.commonTags(DATA, li, i, 2) : [];
+  return (ts.length ? ts : E.sharedTags(DATA, g, i, 2)).map(t => `<span class="chip">${esc(DATA.tagNames[t])}</span>`).join('');
+}
+const prox = (g, i) => { let s = 0, n = 0; for (let d = 0; d < DATA.k; d++) { s += g.u[d] * DATA.vec[i * DATA.k + d]; n += g.u[d] ** 2 } return Math.max(1, Math.min(99, Math.round(100 * s / (Math.sqrt(n) || 1)))) };
+const scoreLine = (g, f) => g.likedInfo ? `${prox(g, f.i)} % de proximité` : f.va ? `★ ${f.va.toFixed(1).replace('.', ',')}` : '';
+function listScreen(g) {
+  const more = g.ptr < g.list.length;
+  return `<section class="list">
+  <header class="lhead">
+    <p class="kicker">Suggestions directes</p>
+    <h2 tabindex="-1">${listTitle(g)}</h2>
+    <p class="sub">${esc(filtersLine(g))} · ${g.likedInfo ? 'du plus proche au moins proche sur la carte des goûts' : 'les mieux notés, en variant les ambiances'}</p>
+    <div class="lacts"><button class="go sm" type="button" data-act="refine">Affiner en 6 duels</button><button class="ghost" type="button" data-act="home">Changer</button></div>
+  </header>
+  <div class="grid">${g.items.map(i => { const f = F(i); return `<button class="tile" type="button" data-act="open" data-i="${i}">${poster(f, 'w342')}<span class="t">${esc(nice(f.t))}</span><span class="meta">${metaLine(f)}</span><span class="meta score-s">${scoreLine(g, f)}</span><span class="chips">${tileTags(g, i)}</span></button>` }).join('')}</div>
+  ${more ? '<div class="morewrap"><button class="ghost big" type="button" data-act="more">Voir plus de films</button></div>' : ''}
+</section>`;
+}
+function fiche(g) {
+  const f = F(g.cur), li = likedIdx(g), watched = g.watched === g.cur;
+  const tags = li >= 0 ? E.commonTags(DATA, li, f.i, 3) : E.sharedTags(DATA, g, f.i, 3);
+  const why = g.likedInfo
+    ? `<p>${li >= 0 ? `Sur la carte des goûts, il est proche de <b>${esc(nice(g.likedInfo.t))}</b> : ceux qui ont aimé l’un ont souvent aimé l’autre.` : `Proche des films voisins de <b>${esc(nice(g.likedInfo.t))}</b> sur la carte des goûts.`}</p>`
+    : `<p>Parmi les films ${g.start === 'style' ? `côté <b>${esc(styleNames(g))}</b> ` : ''}les mieux notés${g.nanar ? ' (dans leur genre)' : ''}.</p>`;
+  return `<section class="reveal lit fiche">
+  <button class="ghost backlist" type="button" data-act="tolist">← Retour à la liste</button>
+  <div class="hero">
+    ${poster(f)}
+    <div class="txt">
+      <p class="kicker">${listTitle(g).replace(/<\/?b>/g, '')}</p>
+      <h2 tabindex="-1">${esc(nice(f.t))}</h2>
+      <p class="meta">${metaLine(f)}</p>
+      <p class="meta">${genreLine(f)}</p>
+      ${g.likedInfo ? `<p class="score"><b>${prox(g, f.i)} %</b> de proximité</p>` : ''}
+      <p class="pitch">${esc(nice(f.p))}</p>
+      <div class="why">${tags.length ? `<p>${li >= 0 ? 'En commun :' : 'Son ambiance :'}</p><span class="chips">${tags.map(t => `<span class="chip">${esc(DATA.tagNames[t])}</span>`).join('')}</span>` : ''}${why}</div>
+      <div class="acts">
+        <button class="go" type="button" data-act="${watched ? 'unwatch' : 'watch'}">${watched ? 'Bonne séance !' : 'On le regarde'}</button>
+        ${watched ? '' : '<button class="ghost" type="button" data-act="fseen">Déjà vu</button>'}
+      </div>
+      ${watched ? '<p class="small">Noté, il ne vous sera plus proposé. <button type="button" class="link" data-act="unwatch">Annuler</button></p>' : ''}
+      <div class="watch" id="watch">${watchHTML(f)}</div>
+    </div>
+  </div>
+</section>`;
+}
+
 let lastScreen = '';
 function render() {
   const g = S;
   const scr = !apiKey || view === 'key' ? 'key' : view === 'loading' ? 'loading' : !g ? 'home' : g.screen;
-  app.innerHTML = scr === 'key' ? keyScreen() : scr === 'loading' ? loading() : scr === 'home' ? home() : scr === 'reveal' ? reveal(g) : duel(g);
-  const k = g && !['key', 'loading', 'home'].includes(scr) ? `${scr}-${g.round}` : scr;
+  const body = scr === 'key' ? keyScreen() : scr === 'loading' ? loading() : scr === 'home' ? home() : scr === 'reveal' ? reveal(g) : scr === 'list' ? listScreen(g) : scr === 'fiche' ? fiche(g) : duel(g);
+  app.innerHTML = (scr === 'home' ? '' : topbar(scr)) + body;
+  const k = g && !['key', 'loading', 'home'].includes(scr) ? `${scr}-${g.round}-${g.cur ?? ''}` : scr;
   if (k !== lastScreen) {
     window.scrollTo(0, 0);
     if (scr === 'key') app.querySelector('#key')?.focus();
@@ -560,6 +650,8 @@ function render() {
   }
   fit();
   if (scr === 'reveal') { if (g.countdown && !cd) countdown(); watchFor(g.cur) }
+  if (scr === 'fiche') watchFor(g.cur);
+  if (scr === 'list' && g.scrollY) { window.scrollTo(0, g.scrollY); g.scrollY = 0 }
 }
 // Le compteur de films en course défile jusqu'à sa nouvelle valeur
 function countRace() {
@@ -634,8 +726,29 @@ const ACTS = {
   seen: () => nextGuess(true),
   nope: () => nextGuess(false),
   back,
-  quit: () => { if (S.screen === 'reveal') S = null; else S.screen = 'home'; render() },
-  resume: () => { S.screen = 'duel'; render() },
+  home: () => {
+    if (busy) return;
+    endCountdown();
+    if (S && S.screen !== 'home') { S.prev = S.screen; S.screen = 'home' }
+    view = null; render();
+  },
+  resume: () => { S.screen = S.prev || 'duel'; S.prev = null; render() },
+  direct: () => launch('direct'),
+  refine: () => { S = null; launch('duels') },
+  open: b => { S.scrollY = window.scrollY; S.cur = +b.dataset.i; S.watched = null; S.screen = 'fiche'; render() },
+  tolist: () => { S.screen = 'list'; render() },
+  more: async b => {
+    if (busy) return;
+    busy = true; b.disabled = true; b.textContent = 'Chargement…';
+    const n = S.items.length;
+    try { await fillList(S, n + 12); S.scrollY = window.scrollY; render(); app.querySelectorAll('.tile')[n]?.focus() } catch (e) { fail(e) } finally { busy = false }
+  },
+  fseen: () => {
+    const g = S, old = g.cur;
+    seen.add(F(old).id); saveSeen();
+    g.items = g.items.filter(i => i !== old); g.screen = 'list'; render();
+    toast(`« ${nice(F(old).t)} » écarté, il ne reviendra plus.`, 'Annuler', () => { seen.delete(F(old).id); saveSeen(); if (S === g && !g.items.includes(old)) { g.items.push(old); render() } });
+  },
   watch: () => { seen.add(S.cur); saveSeen(); S.watched = S.cur; render() },
   unwatch: () => { seen.delete(S.cur); saveSeen(); S.watched = null; render() },
   replay: () => { S = null; start() },
