@@ -1,17 +1,30 @@
 # Popcorn
 
-Six duels d'affiches, de film en film, pour deviner le film de ce soir.
+Six duels d'affiches pour deviner le film de ce soir.
 
-1. **Ce soir, on veut…** un bon film (noté 7/10 ou plus sur TMDB, ou plus de 5/10 quand les critères sont trop étroits) ou un nanar (les ratés célèbres).
+1. **Ce soir, on veut…** un bon film (noté 7/10 ou plus, ou plus de 5/10 quand les critères sont trop étroits) ou un nanar (les ratés célèbres).
 2. **Par où on commence ?** Un film qu'on a aimé (recherche par titre), un ou deux styles, ou « Surprends-nous ».
-3. **Six duels qui s'enchaînent.** Après chaque choix, les deux films suivants sont recommandés par TMDB à partir du film choisi, dans deux directions différentes (genres, époque). « Ni l'un ni l'autre » propose autre chose dans la même lignée.
-4. **Le pronostic.** Le film le plus recommandé à partir de tout le parcours, en écartant ce qui ressemble aux films perdants, et jamais montré pendant la partie. À recommandation égale, un film moins vu passe devant un énorme succès (et l'inverse pour les nanars). L'écran final montre le parcours, les films qui mènent au pronostic, où le voir en France et la bande-annonce. « Déjà vu » ou « Pas convaincus » passent au pronostic suivant.
+3. **Six duels.** Chaque duel oppose deux films de votre coin de cinéma qui n'ont pas la même ambiance, affichée sur chaque carte : « plutôt sombre · tendu ou drôle · décalé ? ». Un compteur montre combien de films sont encore en course, et l'« ADN » de la soirée se remplit des traits que vous choisissez.
+4. **Le pronostic.** Le dernier film en course, jamais montré pendant la partie, avec un score de compatibilité, ce qui colle à votre soirée, le film de votre parcours dont il est le plus proche, où le voir en France et la bande-annonce. « Déjà vu » ou « Pas convaincus » passent au suivant.
 
 Filtres de durée et « Avec des enfants ».
 
+## L'algorithme
+
+Les recommandations « films similaires » de TMDB se sont révélées trop approximatives. Popcorn s'appuie donc sur la recherche en recommandation :
+
+- **Une carte des goûts** (filtrage collaboratif) : une décomposition en valeurs singulières (type PureSVD) des 32 millions de notes de [MovieLens 32M](https://grouplens.org/datasets/movielens/) place environ 6 000 films dans un espace à 24 dimensions. Deux films proches plaisent aux mêmes spectateurs. Le premier axe, qui mesure surtout l'adhésion générale, est retiré : la qualité est gérée à part, par la note.
+- **Des duels plutôt que des notes** : l'élicitation par choix dans l'espace latent (Loepp, Hussein et Ziegler, [CHI 2014](https://interactivesystems.info/publications/choice-based-preference-elicitation-for-collaborative-filtering-recommender-systems)) demande moins d'effort que noter des films et satisfait davantage (Graus et Willemsen, RecSys 2015). Chaque choix déplace votre position sur la carte (mise à jour de type Bradley-Terry). Chaque duel est choisi pour couper en deux les films encore en course, à la manière du questionnaire par paires de Sepliarskaia et al. (RecSys 2018).
+- **Des étiquettes lisibles** : le [Tag Genome](https://files.grouplens.org/datasets/tag-genome/) de MovieLens donne, pour chaque film, la pertinence de 103 traits (sombre, drôle, tendu…). Ils décrivent ce qui oppose les deux films d'un duel et expliquent le pronostic. Les films récents absents du Tag Genome héritent des traits de leurs voisins sur la carte.
+- **Pas les films que tout le monde a vus** : les duels montrent des films connus, pour qu'on puisse les juger, mais le pronostic pénalise les énormes succès.
+
+Les données sont construites hors ligne par `scripts/build_data.py` (MovieLens 32M et 25M), puis `scripts/tmdb_meta.py` (langue originale et durée, d'après TMDB), dans `public/data/films.json`. Ce fichier ne contient que des données dérivées (positions sur la carte, notes moyennes, traits résumés), pas les notes individuelles. Le catalogue s'arrête aux films sortis en 2023 (fin de MovieLens 32M).
+
+MovieLens est réservé à un usage non commercial. Citation : F. Maxwell Harper et Joseph A. Konstan, « The MovieLens Datasets: History and Context », *ACM Transactions on Interactive Intelligent Systems* 5(4), 2015.
+
 ## Clé TMDB
 
-Films, affiches et plateformes viennent de [TMDB](https://www.themoviedb.org). La clé est lue au build depuis la variable d'environnement `VITE_TMDB_KEY` :
+Titres français, résumés, affiches et plateformes viennent de [TMDB](https://www.themoviedb.org). La clé est lue au build depuis la variable d'environnement `VITE_TMDB_KEY` :
 
 - **En local** : copier `.env.example` en `.env.local` et y coller la clé.
 - **En production** : secret `TMDB_KEY` du dépôt (Settings, Secrets and variables, Actions), injecté par le workflow de déploiement.
@@ -25,6 +38,13 @@ Une clé fournie au build se retrouve dans le JavaScript publié : n'importe que
 ```sh
 npm install
 npm run dev
+```
+
+Reconstruire les données (après avoir téléchargé MovieLens 32M et 25M) :
+
+```sh
+python3 scripts/build_data.py ml-32m ml-25m public/data/films.json
+VITE_TMDB_KEY=… python3 scripts/tmdb_meta.py public/data/films.json tmdb_cache.json
 ```
 
 Déploiement : chaque push sur `main` construit le site et le publie sur GitHub Pages (Settings, Pages, Source : GitHub Actions).

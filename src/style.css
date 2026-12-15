@@ -130,7 +130,7 @@ legend{font-weight:600;font-size:15px;color:var(--mut);padding:0;margin-bottom:8
 .ask{text-align:center;font-size:19px;font-weight:600;margin:14px auto 16px;max-width:32em}
 .ask:focus{outline:none}
 .p0{color:var(--p0)}.p1{color:var(--p1)}
-.arena{position:relative;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;container-type:inline-size;width:100%;max-width:max(300px,min(720px,calc((100dvh - 380px) / 1.5 * 2 + 16px)));margin:0 auto;transition:opacity .2s}
+.arena{position:relative;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;container-type:inline-size;width:100%;max-width:max(300px,min(720px,calc((100dvh - 470px) / 1.5 * 2 + 16px)));margin:0 auto;transition:opacity .2s}
 .wait .arena{opacity:.55;cursor:progress}
 .arena .vs{position:absolute;left:50%;top:calc((100cqi - 16px) * .375);transform:translate(-50%,-50%);pointer-events:none}
 .is-final .arena .vs{box-shadow:0 0 0 5px var(--bg),0 0 34px rgba(246,196,69,.75)}
@@ -248,10 +248,34 @@ legend{font-weight:600;font-size:15px;color:var(--mut);padding:0;margin-bottom:8
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 /* Parcours : les films choisis, dans l'ordre, ceux qui mènent au pronostic en évidence */
 .path{list-style:none;margin:14px 0 0;padding:0;display:grid;gap:8px;counter-reset:step}
-.path li{display:grid;grid-template-columns:22px 56px minmax(0,1fr);gap:12px;align-items:center;padding:6px 8px;border-radius:12px;background:rgba(0,0,0,.18);border:1.5px solid transparent;counter-increment:step;opacity:.7}
+.path li{display:grid;grid-template-columns:22px 56px minmax(0,1fr);gap:12px;align-items:center;padding:6px 8px;border-radius:12px;background:rgba(0,0,0,.18);border:1.5px solid transparent;counter-increment:step}
 .path li::before{content:counter(step);font:400 18px/1 Anton,Impact,sans-serif;color:var(--mut);text-align:center}
 .path li.hit{opacity:1;border-color:var(--line)}
 .path li.hit::before{color:var(--gold)}
 .path .poster{box-shadow:0 4px 10px rgba(0,0,0,.4)}
 .path .t{display:block;font-weight:600}
 .path .meta{display:block;color:var(--mut);font-size:13px}
+/* Partie : films encore en course, ADN de la soirée, ambiance de chaque film */
+.hud{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:10px 22px;margin:16px auto 0;padding:10px 16px;border-radius:16px;background:rgba(0,0,0,.2);border:1px solid var(--line);max-width:720px}
+.race{margin:0;display:flex;align-items:baseline;gap:8px;font-size:15px;color:var(--mut)}
+.race b{font:400 30px/1 Anton,Impact,sans-serif;color:var(--gold);font-variant-numeric:tabular-nums;min-width:2.2ch;text-align:right}
+.dna{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.dna .lab{margin:0 4px 0 0;font-size:13px}
+.dna .chip{padding:3px 10px;font-size:13px;background:rgba(246,196,69,.1)}
+.dna .chip small{color:var(--gold);font-weight:700}
+.chip.dim{opacity:.6;background:none}
+.chip.new{border-color:var(--gold);animation:pop .5s cubic-bezier(.2,.9,.3,1.4) backwards}
+.dna.big{margin-top:18px}
+.vibe{display:block;margin-bottom:4px;font-size:13px;font-weight:700;letter-spacing:.02em;text-transform:uppercase}
+.ask b{white-space:nowrap}
+.score{margin:12px 0 0;font-size:17px}
+.score b{font:400 30px/1 Anton,Impact,sans-serif;color:var(--gold)}
+.score span{color:var(--mut)}
+.why p{margin:0}
+.why .chips{margin:6px 0 10px;gap:6px}
+.why .chip{color:var(--ink)}
+.path li .vibe{margin:3px 0 0;font-size:11px}
+.path li.veto{grid-template-columns:22px 56px minmax(0,1fr);opacity:.75}
+.path .x{display:grid;place-items:center;aspect-ratio:2/3;border-radius:6px;border:1.5px dashed var(--line);font-size:22px;color:var(--mut)}
+@keyframes pop{from{opacity:0;transform:scale(.6)}}
+@media (max-width:520px){.hud{gap:6px 14px;padding:8px 10px}.race b{font-size:24px}.vibe{font-size:12px}}

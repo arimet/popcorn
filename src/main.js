@@ -1,7 +1,6 @@
+import * as E from './engine.js';
+
 const TMDB = 'https://api.themoviedb.org/3', IMG = 'https://image.tmdb.org/t/p/';
-// Profil : six envies, récent, français, animation, bien noté, puis les genres un par un
-const GDIM = [35, 27, 53, 28, 12, 878, 14, 18, 10749, 80, 10751, 9648, 10752, 36, 37, 10402, 99];
-const TOTAL = 6, D = 10 + GDIM.length;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const nice = s => String(s ?? '').replace(/'/g, '’').replace(/ ([?!:;])/g, ' $1');
@@ -53,37 +52,41 @@ const STYLES = [
   { k: 'francais', l: 'Film français', lang: 'fr' }, { k: 'classique', l: 'Classique', before: '1989-12-31' }, { k: 'recent', l: 'Récent', after: RECENT }
 ];
 
-// Un film devient un vecteur : six envies, puis récent, français, animation, bien noté
-function mk(r) {
-  const y = +(r.release_date || '').slice(0, 4) || 0;
-  const g = r.genre_ids || (r.genres || []).map(x => x.id);
-  const ax = [0, 0, 0, 0, 0, 0];
-  for (const id of g) (GAX[id] || []).forEach((v, i) => { ax[i] += v });
-  const va = r.vote_average || 0;
-  return { id: r.id, t: r.title || r.original_title || '', y, p: r.overview || '', poster: r.poster_path || '', g, va, vc: r.vote_count || 0,
-    x: [...ax.map(v => Math.min(1, v)), clamp((y - 1975) / 45, 0, 1), r.original_language === 'fr' ? 1 : 0, g.includes(16) ? 1 : 0, clamp((va - 6) / 2.5, 0, 1), ...GDIM.map(id => g.includes(id) ? .7 : 0)] };
-}
-// Pas de téléfilm, pas de film sans affiche ni résumé, rien qui ne soit pas encore sorti
-const usable = r => r && r.poster_path && r.overview && r.release_date && r.release_date <= TODAY && !r.adult && !(r.genre_ids || []).includes(10770);
-const WD = [1, 1, 1, 1, 1, 1, .5, .5, .6, .4, ...GDIM.map(() => .5)];
-const dot = (a, b) => a.reduce((s, v, i) => s + v * b[i], 0);
-const dist = (a, b) => Math.sqrt(a.x.reduce((s, v, i) => s + WD[i] * (v - b.x[i]) ** 2, 0));
 
-// Détails d'un film (durée, réalisation, genres, classification), mis en cache
+// Genres MovieLens (dans l'ordre du fichier de données) et leur équivalent TMDB
+const ML_TMDB = [28, 12, 16, 10751, 35, 80, 99, 18, 14, 80, 27, 10402, 9648, 10749, 878, 53, 10752, 37];
+const axes = g => { const ax = [0, 0, 0, 0, 0, 0]; for (const id of g) (GAX[id] || []).forEach((v, k) => { ax[k] += v }); return ax.map(v => Math.min(1, v)) };
+// Un film de la carte : titre, année et genres d'après MovieLens, en attendant les détails TMDB
+const FILMS = new Map();
+function F(i) {
+  if (!FILMS.has(i)) {
+    const g = [...new Set(ML_TMDB.filter((_, b) => (DATA.genre[i] >> b) & 1))];
+    FILMS.set(i, { i, id: DATA.tmdb[i], t: DATA.title[i], y: DATA.year[i], p: '', poster: '', g, va: 0, vc: DATA.votes[i], x: axes(g) });
+  }
+  return FILMS.get(i);
+}
+
+// Détails TMDB en français : titre, résumé, affiche, durée, réalisation, genres, classification
 const det = new Map();
 function details(id) {
   if (!det.has(id)) {
-    const pr = api(`/movie/${id}`, { append_to_response: 'credits,release_dates' }).then(d => {
+    const pr = api(`/movie/${id}`, { append_to_response: 'credits,release_dates' }).then(async d => {
       const certs = {};
       for (const c of d.release_dates?.results || []) { const v = (c.release_dates || []).map(x => x.certification).find(Boolean); if (v) certs[c.iso_3166_1] = v }
-      return { r: d.runtime || 0, d: (d.credits?.crew || []).filter(c => c.job === 'Director').slice(0, 2).map(c => c.name).join(' et '), gn: (d.genres || []).map(x => x.name), certs };
+      let p = d.overview || '';
+      if (!p) p = (await api(`/movie/${id}`, { language: 'en-US' }).catch(() => ({}))).overview || '';
+      const g = (d.genres || []).map(x => x.id);
+      return {
+        t: d.title || d.original_title, p, poster: d.poster_path || '', y: +(d.release_date || '').slice(0, 4) || undefined, va: d.vote_average || 0, vc: d.vote_count || 0, r: d.runtime || 0,
+        d: (d.credits?.crew || []).filter(c => c.job === 'Director').slice(0, 2).map(c => c.name).join(' et '), gn: (d.genres || []).map(x => x.name), g, x: axes(g), certs, tv: g.includes(10770)
+      };
     });
     pr.catch(() => det.delete(id));
     det.set(id, pr);
   }
   return det.get(id);
 }
-const enrich = async f => { if (!f.gn) Object.assign(f, await details(f.id)); return f };
+const enrich = async f => { if (!f.gn) { const d = await details(f.id); for (const [k, v] of Object.entries(d)) if (v !== undefined) f[k] = v } return f };
 // Avec des enfants : animation et films familiaux, ou aventure, comédie, fantastique, SF tous publics.
 // Jamais d'horreur, de polar, de thriller ni de guerre (certaines vieilles classifications sont trop larges).
 const NOKIDS = [27, 80, 53, 10752], FAMILY = [16, 10751], LIGHT = [12, 14, 35, 878];
@@ -171,205 +174,116 @@ function fit() {
   }
 }
 
-// Le moteur : de film en film. Chaque duel propose deux films que TMDB recommande à partir du
-// dernier film choisi, dans deux directions différentes. Le pronostic est le film le plus recommandé
-// à partir de tout le parcours, en écartant ce qui ressemble aux films perdants.
+// Le moteur (engine.js) : une carte des goûts apprise sur 32 millions de notes MovieLens.
+// Deux films proches sur la carte plaisent aux mêmes spectateurs. Chaque duel oppose deux films de votre
+// zone qui n'ont pas la même ambiance ; votre choix vous déplace sur la carte, et le pronostic est le
+// film le plus proche de vous à la fin, jamais montré pendant la partie.
+let DATA = null, dataP = null;
+class DataError extends Error {}
+function loadFilms() {
+  if (!dataP) {
+    dataP = fetch(`${import.meta.env.BASE_URL}data/films.json`)
+      .then(r => { if (!r.ok) throw new DataError(`data ${r.status}`); return r.json() })
+      .then(j => (DATA = E.loadData(j)), e => { throw e instanceof DataError ? e : new DataError(e.message) });
+    dataP.catch(() => { dataP = null });
+  }
+  return dataP;
+}
 let S = null, busy = false, cd = null, view = null, keyMsg = '', progress = 0;
 const hist = [];
-const FILMS = new Map();
-const F = (g, id) => FILMS.get(id);
-const keep = f => { if (!FILMS.has(f.id)) FILMS.set(f.id, f); return FILMS.get(f.id) };
-const GOOD = 7, LOW = 5, NANAR = 5.5;
-// À recommandation égale, un film moins vu passe devant un énorme succès ; pour un nanar, c'est l'inverse
-let NANAR_GAME = false;
-const fame = f => NANAR_GAME ? -.25 * Math.max(0, Math.log10(f.vc || 1) - 2.5) : .35 * Math.max(0, Math.log10(f.vc || 1) - 3.3);
-const qual = (g, f) => g.nanar ? .2 * (NANAR - f.va) : .2 * (f.va - GOOD);
+const seenIdx = () => new Set([...seen].map(id => DATA.byTmdb.get(id)).filter(i => i !== undefined));
+const okFilm = e => { if (e instanceof KeyError) throw e; return null };
+// Sauvegarde d'une partie pour « Retour » (les listes de films ne changent pas en cours de partie)
+const snap = g => JSON.stringify({ ...g, u: [...g.u], shown: [...g.shown], bad: [...g.bad], pool: 0, ans: 0, duelPool: 0 });
+const unsnap = (s, ref) => { const o = JSON.parse(s); return Object.assign(o, { pool: ref.pool, ans: ref.ans, duelPool: ref.duelPool, u: Float32Array.from(o.u), shown: new Set(o.shown), bad: new Set(o.bad) }) };
+// Films encore en course : le compteur ne remonte jamais
+function updateRace(g) { g.racePrev = g.race; g.race = Math.min(g.race || Infinity, E.inRace(DATA, g, seenIdx())) }
 
-// Recommandations TMDB d'un film, et films similaires (moins fiables), mises en cache
-const REC = new Map(), RD = new Map();
-function loadRecs(id) {
-  if (!REC.has(id)) {
-    const get = (path, page) => api(path, { page }).catch(e => { if (e instanceof KeyError) throw e; return { results: [] } });
-    const pr = Promise.all([get(`/movie/${id}/recommendations`, 1), get(`/movie/${id}/recommendations`, 2), get(`/movie/${id}/similar`, 1)]).then(([a, b, c]) => {
-      const m = new Map();
-      [[a, 1, 0], [b, .8, 20], [c, .35, 0]].forEach(([r, w, off]) => (r.results || []).forEach((x, k) => {
-        if (!usable(x)) return;
-        keep(mk(x));
-        m.set(x.id, Math.max(m.get(x.id) || 0, w * (1 - (k + off) / 50)));
-      }));
-      RD.set(id, m);
-      return m;
-    });
-    pr.catch(() => REC.delete(id));
-    REC.set(id, pr);
-  }
-  return REC.get(id);
-}
-const lastPick = g => [...g.src].reverse().find(s => s.kind === 'pick' || s.kind === 'liked');
-// Le poids de chaque film croisé : pour les duels, le dernier choix compte le plus ; pour le pronostic, tout le parcours
-function scores(g, final) {
-  const sc = new Map(), from = new Map();
-  for (const s of g.src) {
-    const base = s.kind === 'pick' || s.kind === 'liked' ? 1 : s.kind === 'lose' ? -.35 : -.6;
-    const w = final ? base : base * .45 ** Math.max(0, g.round - 1 - s.round);
-    for (const [id, v] of RD.get(s.id) || []) {
-      sc.set(id, (sc.get(id) || 0) + w * v);
-      if (w > 0) { if (!from.has(id)) from.set(id, []); from.get(id).push(s.id) }
-    }
-  }
-  return { sc, from };
-}
-const used = g => new Set([...g.src.map(s => s.id), ...g.shown, ...g.bad]);
-// Les films qu'on peut mettre en duel maintenant, du plus pertinent au moins pertinent
-function candidates(g) {
-  const u = used(g);
-  const ok = f => f && !u.has(f.id) && !seen.has(f.id) && (g.nanar ? f.va <= 6 : f.va >= 6.5 && f.vc >= 100) && (!g.kids || kidsGenres(f));
-  const list = lastPick(g)
-    ? [...scores(g, false).sc].filter(([, v]) => v > 0).map(([id, v]) => [F(g, id), v])
-    : g.seed.map(id => [F(g, id), .5]);
-  return list.filter(([f]) => ok(f)).map(([f, v]) => [f, v + .5 * qual(g, f) - fame(f) + Math.random() * .08]).sort((a, b) => b[1] - a[1]);
-}
-// Deux films proches de votre parcours, mais qui partent dans deux directions (genres, époque)
-const gdist = (a, b) => {
-  const inter = a.g.filter(x => b.g.includes(x)).length, uni = new Set([...a.g, ...b.g]).size || 1;
-  return 1 - inter / uni + .5 * Math.min(1, Math.abs(a.y - b.y) / 30);
-};
-function nextDuel(g) {
-  const top = candidates(g).slice(0, 20);
-  if (top.length < 2) return null;
-  const a = top[Math.floor(Math.random() ** 2 * Math.min(4, top.length))][0];
-  let b = null, bs = -1;
-  top.forEach(([f], k) => { if (f !== a) { const s = (.15 + gdist(a, f)) * (1 - .6 * k / top.length) * (.85 + Math.random() * .3); if (s > bs) { bs = s; b = f } } });
-  return Math.random() < .5 ? [a.id, b.id] : [b.id, a.id];
-}
-// Plus assez de recommandations : on complète avec des films du même genre que le dernier choix
-async function widen(g, id = lastPick(g)?.id) {
-  if (!id) return;
-  const f = F(g, id), m = RD.get(id) || new Map();
-  const P = { ...baseParams(g), with_genres: f.g.slice(0, 2).join(','), sort_by: 'vote_count.desc', ...(g.nanar ? {} : { 'vote_average.gte': 6.5 }) };
-  const res = await Promise.all([1, 2].map(page => api('/discover/movie', { ...P, page })));
-  res.forEach(r => (r.results || []).forEach(x => { if (usable(x) && !m.has(x.id)) { keep(mk(x)); m.set(x.id, .3) } }));
-  RD.set(id, m);
-}
-// Détails TMDB (durée, public) vérifiés d'un coup pour les films susceptibles de sortir
-async function screen(g, list, probe) {
-  if (!g.kids && !(g.time && !probe)) return;
-  await Promise.all(list.filter(f => !f.gn).slice(0, 16).map(f => enrich(f).catch(() => null)));
-  for (const f of list) if (f.gn && !valid(g, f, probe) && !g.bad.includes(f.id)) g.bad.push(f.id);
-}
-// Prépare le prochain duel, vérifie le public avec les détails TMDB, précharge les affiches
+// Prépare le prochain duel, vérifie le public et la fiche TMDB, précharge les affiches
 async function setDuel(g) {
-  await Promise.all(g.src.map(s => loadRecs(s.id)));
-  for (let tries = 0; tries < 30; tries++) {
-    await screen(g, candidates(g).slice(0, 16).map(([f]) => f), true);
-    let duel = nextDuel(g);
-    if (!duel && !g.widened) { g.widened = true; await widen(g); duel = nextDuel(g) }
-    if (!duel) return false;
-    const fs = duel.map(id => F(g, id));
-    await Promise.all(fs.map(enrich));
-    const bad = fs.filter(f => !valid(g, f, true));
-    bad.forEach(f => g.bad.push(f.id));
+  const sn = seenIdx();
+  for (let tries = 0; tries < 25; tries++) {
+    const d = E.nextDuel(DATA, g, sn);
+    if (!d) return false;
+    const fs = d.map(F);
+    await Promise.all(fs.map(f => enrich(f).catch(okFilm)));
+    const bad = fs.filter(f => !f.gn || f.tv || !valid(g, f, true));
+    bad.forEach(f => g.bad.add(f.i));
     if (bad.length) continue;
-    await Promise.all(duel.map(id => preload(F(g, id))));
-    g.duel = duel; g.shown.push(...duel);
+    await Promise.all(fs.map(preload));
+    g.duel = d; d.forEach(i => g.shown.add(i));
+    g.labels = [E.contrast(DATA, d[0], d[1], 2), E.contrast(DATA, d[1], d[0], 2)];
+    updateRace(g);
     return true;
   }
   return false;
 }
-function vote(g, i) {
-  const [a, b] = g.duel;
-  if (i < 0) g.src.push({ id: a, kind: 'veto', round: g.round }, { id: b, kind: 'veto', round: g.round });
-  else g.src.push({ id: g.duel[i], kind: 'pick', round: g.round }, { id: g.duel[1 - i], kind: 'lose', round: g.round });
-}
-// Le pronostic : le plus recommandé à partir de tout le parcours, bien noté, pas déjà montré
+// Le pronostic : les films les plus proches de vous, vérifiés sur TMDB (durée, public)
 async function finish(g) {
-  await Promise.all(g.src.map(s => loadRecs(s.id)));
-  let { sc, from } = scores(g, true);
-  const u = used(g);
-  // Trop peu de candidats dans les recommandations (fréquent pour les nanars) : on complète avec le même genre
-  const pool = [...sc].filter(([id, v]) => v > 0 && !u.has(id) && (g.nanar ? F(g, id).va <= NANAR : F(g, id).va >= GOOD)).length;
-  if (pool < 10) {
-    await Promise.all(g.src.filter(s => s.kind === 'pick' || s.kind === 'liked').slice(-3).map(s => widen(g, s.id).catch(() => null)));
-    ({ sc, from } = scores(g, true));
+  const list = E.ranking(DATA, g, seenIdx(), 40), ok = [];
+  for (let k = 0; k < list.length && ok.length < 8; k += 8) {
+    const batch = list.slice(k, k + 8).map(F);
+    await Promise.all(batch.map(f => enrich(f).catch(okFilm)));
+    for (const f of batch) { if (f.gn && !f.tv && valid(g, f)) ok.push(f.i); else g.bad.add(f.i) }
   }
-  const tiers = g.nanar ? [f => f.va <= NANAR && f.vc >= 300, f => f.va <= 6.3] : [f => f.va >= GOOD && f.vc >= 150, f => f.va > LOW];
-  const order = [];
-  for (const tier of tiers) {
-    const rank = [...sc].filter(([id, v]) => v > 0 && !u.has(id) && !seen.has(id) && !order.includes(id) && tier(F(g, id)))
-      .map(([id, v]) => [F(g, id), v + qual(g, F(g, id)) - fame(F(g, id))]).sort((a, b) => b[1] - a[1]).map(o => o[0]).slice(0, 30);
-    for (let k = 0; k < rank.length && order.length < 6; k += 8) {
-      const batch = rank.slice(k, k + 8);
-      await Promise.all(batch.map(f => enrich(f).catch(() => null)));
-      for (const f of batch) { if (order.length < 6 && f.gn && valid(g, f)) order.push(f.id); else if (!(f.gn && valid(g, f))) g.bad.push(f.id) }
-    }
-    if (order.length >= 3) break;
-  }
+  // Les notes TMDB et MovieLens divergent parfois : on préfère ce que TMDB note aussi 6,5 ou plus
+  let order = g.nanar ? ok : ok.filter(i => F(i).va >= 6.5);
+  if (order.length < 3) order = ok;
   if (!order.length) throw new NoFilm();
-  await preload(F(g, order[0]));
-  g.order = order; g.tried = []; g.why = Object.fromEntries(order.map(id => [id, from.get(id) || []]));
-  g.cur = order[0]; g.watched = null; g.screen = 'reveal'; g.countdown = true;
+  order = order.slice(0, 6);
+  await preload(F(order[0]));
+  Object.assign(g, { order, tried: [], cur: order[0], watched: null, screen: 'reveal', countdown: true });
   watchFor(g.cur);
 }
 async function resolve(g, i) {
-  hist.push(JSON.stringify({ ...g, screen: 'duel' }));
-  vote(g, i);
-  g.picks.push({ duel: g.duel.slice(), c: i });
-  if (g.round === TOTAL - 1) return finish(g);
-  g.round++; g.widened = false;
+  hist.push(snap({ ...g, screen: 'duel' }));
+  const before = g.dna.length;
+  E.choose(DATA, g, g.duel, i);
+  g.fresh = g.dna.slice(before);
+  if (g.round >= E.TOTAL) return finish(g);
   if (!(await setDuel(g))) return finish(g);
-}
-
-// Point de départ sans film aimé : quelques films bien notés du style choisi, ou de tous styles,
-// en évitant les énormes succès que tout le monde a vus
-function baseParams(g) {
-  const p = { include_adult: false, include_video: false, 'primary_release_date.lte': TODAY, 'with_runtime.gte': 60, 'vote_count.gte': 150 };
-  if (g.time) p['with_runtime.lte'] = g.time;
-  if (g.kids) { p.certification_country = 'US'; p['certification.lte'] = 'PG'; p.without_genres = NOKIDS.join(',') }
-  if (g.nanar) { p['vote_average.lte'] = NANAR; p['vote_count.gte'] = 250 }
-  return p;
-}
-async function buildSeed(g) {
-  const P = { ...baseParams(g), ...(g.nanar ? {} : { 'vote_average.gte': 6.8, 'vote_count.gte': 800, 'vote_count.lte': 9000 }) };
-  if (g.start === 'style') {
-    const st = g.styles.map(k => STYLES.find(s => s.k === k)).filter(Boolean);
-    if (st.some(s => s.lang)) { P.with_original_language = 'fr'; P['vote_count.gte'] = 60 }
-    if (st.some(s => s.before)) P['primary_release_date.lte'] = '1989-12-31';
-    if (st.some(s => s.after)) { P['primary_release_date.gte'] = RECENT; P['vote_count.gte'] = 80 }
-    const gs = st.filter(s => s.g);
-    if (gs.length === 1) P.with_genres = gs[0].g.join('|');
-    if (gs.length === 2) {
-      const and = gs.every(s => s.g.length === 1) ? gs.map(s => s.g[0]).join(',') : '';
-      P.with_genres = gs.flatMap(s => s.g).join('|');
-      if (and) { const first = await api('/discover/movie', { ...P, with_genres: and, sort_by: 'vote_count.desc' }); if (first.total_results >= 12) P.with_genres = and }
-    }
-  }
-  const jobs = [['vote_count.desc', 1], ['vote_count.desc', 2], ['popularity.desc', 1]];
-  let done = 0;
-  const res = await Promise.all(jobs.map(([sort_by, page]) => api('/discover/movie', { ...P, sort_by, page }).then(r => { setProgress(++done / jobs.length); return r })));
-  const ids = new Set();
-  res.forEach(r => (r.results || []).forEach(x => { if (usable(x) && (!g.kids || kidsGenres({ g: x.genre_ids || [] }))) { keep(mk(x)); ids.add(x.id) } }));
-  g.seed = [...ids];
 }
 
 async function start() {
   if (busy) return;
   const nanar = prefs.night === 'nanar', st = nanar && prefs.start === 'film' ? 'surprise' : prefs.start;
-  const g = { nanar, start: st, liked: st === 'film' ? prefs.liked : null, styles: st === 'style' ? prefs.styles.slice() : [], kids: prefs.kids, time: prefs.time, round: 0, src: [], seed: [], shown: [], bad: [], picks: [], screen: 'duel' };
-  if (g.start === 'film' && !g.liked) { toast('Cherchez d’abord un film que vous avez aimé.'); app.querySelector('#q')?.focus(); return }
-  if (g.start === 'style' && !g.styles.length) { toast('Choisissez au moins un style.'); return }
-  busy = true; S = null; view = 'loading'; progress = 0; render();
-  NANAR_GAME = g.nanar;
+  if (st === 'film' && !prefs.liked) { toast('Cherchez d’abord un film que vous avez aimé.'); app.querySelector('#q')?.focus(); return }
+  if (st === 'style' && !prefs.styles.length) { toast('Choisissez au moins un style.'); return }
+  busy = true; S = null; view = 'loading'; progress = .1; render();
+  const stop = msg => { view = null; render(); toast(msg) };
   try {
-    if (g.liked) {
-      const lf = keep(mk(await api(`/movie/${g.liked.id}`)));
-      g.src.push({ id: lf.id, kind: 'liked', round: -1 });
-      setProgress(.5);
-    } else {
-      await buildSeed(g);
-      if (g.seed.length < 6) { view = null; render(); toast('Pas assez de films pour ces critères. Essayez un autre style ou une autre durée.'); return }
+    await loadFilms();
+    setProgress(.45);
+    const opts = { nanar, kids: prefs.kids, time: prefs.time, styles: st === 'style' ? prefs.styles.slice() : [] };
+    let near = null, note = '';
+    if (st === 'film') {
+      const li = DATA.byTmdb.get(prefs.liked.id);
+      if (li !== undefined) opts.liked = li;
+      else {
+        // Film absent de la carte (trop récent ou trop peu noté) : on part des films que TMDB lui associe
+        const recs = async id => (await Promise.all(['recommendations', 'similar'].map(k => api(`/movie/${id}/${k}`).catch(okFilm)))).flatMap(r => r?.results || []);
+        const onMap = list => [...new Set(list.map(x => DATA.byTmdb.get(x.id)).filter(i => i !== undefined))];
+        // Le meilleur indice : les autres films de la même réalisation ; sinon, ceux que TMDB lui associe
+        const cr = await api(`/movie/${prefs.liked.id}/credits`).catch(okFilm);
+        const dirs = (cr?.crew || []).filter(c => c.job === 'Director').slice(0, 2);
+        const by = (await Promise.all(dirs.map(d => api(`/person/${d.id}/movie_credits`).catch(okFilm)))).flatMap(r => (r?.crew || []).filter(c => c.job === 'Director'));
+        near = onMap(by);
+        if (!near.length) near = onMap(await recs(prefs.liked.id)).slice(0, 6);
+        if (!near.length) note = `« ${nice(prefs.liked.t)} » n’est pas sur notre carte des goûts : on part de zéro.`;
+      }
     }
-    if (!(await setDuel(g))) { view = null; render(); toast('Pas assez de films pour ces critères. Essayez sans filtre ou un autre point de départ.'); return }
+    const g = Object.assign(E.newGame(DATA, opts), { start: st, styles: opts.styles, kids: prefs.kids, time: prefs.time, likedInfo: st === 'film' ? { ...prefs.liked } : null, screen: 'duel', fresh: [] });
+    if (near?.length) {
+      for (const i of near) for (let d = 0; d < DATA.k; d++) g.u[d] += DATA.vec[i * DATA.k + d];
+      const nu = Math.hypot(...g.u) || 1;
+      for (let d = 0; d < DATA.k; d++) g.u[d] *= 2.2 / nu;
+    }
+    if (g.ans.length < 5) return stop('Pas assez de films pour ces critères. Essayez un autre style ou sans filtre.');
+    g.total = g.ans.length; g.race = g.total;
+    setProgress(.7);
+    if (!(await setDuel(g))) return stop('Pas assez de films pour ces critères. Essayez sans filtre ou un autre point de départ.');
     hist.length = 0; view = null; S = g; render();
+    if (note) toast(note);
   } catch (e) { view = null; render(); fail(e, start) }
   finally { busy = false }
 }
@@ -377,18 +291,29 @@ function fail(e, retry) {
   if (e instanceof KeyError) { S = null; view = 'key'; keyMsg = 'TMDB a refusé la clé. Vérifiez-la ou collez-en une autre.'; render(); return }
   if (e instanceof NoFilm) { toast('Plus aucun film à deviner pour ces critères. Rejouez avec un autre style ou sans filtre.'); return }
   console.error(e);
+  if (e instanceof DataError) { toast('Impossible de charger la carte des films. Vérifiez la connexion.', retry ? 'Réessayer' : '', retry); return }
   toast('TMDB ne répond pas. Vérifiez la connexion et réessayez.', retry ? 'Réessayer' : '', retry);
 }
 
 // Écrans
 const app = document.getElementById('app');
 let demo = null, sugg = [], qSeq = 0, qTimer;
+const fmt = n => Number(n).toLocaleString('fr-FR');
+// Deux films célèbres et voisins sur la carte, mais d'ambiances différentes, pour l'affiche d'accueil
 async function loadDemo() {
   try {
-    const list = (await api('/trending/movie/week')).results.filter(usable).map(mk);
-    if (list.length < 2) return;
-    const a = list[Math.floor(Math.random() * Math.min(12, list.length))];
-    demo = [a, opponent(a, list.slice(0, 20))];
+    await loadFilms();
+    const big = [];
+    for (let i = 0; i < DATA.n; i++) if (DATA.votes[i] > 15000 && DATA.note[i] >= 7.4) big.push(i);
+    const a = big[Math.floor(Math.random() * big.length)];
+    let b = big[0], bs = -9;
+    for (let t = 0; t < 300; t++) {
+      const c = big[Math.floor(Math.random() * big.length)];
+      if (c === a || !E.contrast(DATA, a, c, 1).length || !E.contrast(DATA, c, a, 1).length) continue;
+      const s = E.cosine(DATA, a, c);
+      if (s > bs) { bs = s; b = c }
+    }
+    demo = await Promise.all([F(a), F(b)].map(enrich));
     const st = app.querySelector('.stage');
     if (st) { st.innerHTML = stage(); fit() }
   } catch (e) { if (e instanceof KeyError) fail(e) }
@@ -398,7 +323,7 @@ const radio = (nm, v, label, sub) => `<label><input type="radio" name="${nm}" va
 
 function filmPanel() {
   const l = prefs.liked;
-  if (l) return `<div class="liked">${l.poster ? `<img src="${IMG}w92${esc(l.poster)}" alt="">` : '<span></span>'}<span><b>${esc(nice(l.t))}</b><small>${l.y || ''} · des films dans le même esprit</small></span><button type="button" class="ghost" data-act="unlike">Changer</button></div>`;
+  if (l) return `<div class="liked">${l.poster ? `<img src="${IMG}w92${esc(l.poster)}" alt="">` : '<span></span>'}<span><b>${esc(nice(l.t))}</b><small>${l.y || ''} · on part de son voisinage</small></span><button type="button" class="ghost" data-act="unlike">Changer</button></div>`;
   return `<input id="q" class="field" type="search" placeholder="Titre d’un film que vous avez aimé" autocomplete="off" aria-label="Rechercher un film" aria-controls="sugg"><div id="sugg" class="sugg" aria-live="polite"></div>`;
 }
 function stylePanel() {
@@ -411,7 +336,7 @@ function home() {
   return `<section class="home">
   <div class="intro">
     <h1>Popcorn</h1>
-    <p class="lede">Six duels d’affiches, de film en film : après chaque choix, Popcorn propose deux films dans sa lignée. À la fin, il devine le film de ce soir à partir de tout votre parcours.</p>
+    <p class="lede">Six duels d’affiches pour deviner le film de ce soir. Chaque duel oppose deux films de votre coin de cinéma qui n’ont pas la même ambiance : sombre ou drôle, tendu ou contemplatif. À chaque choix, des centaines de films sortent de la course. Le dernier en lice est notre pronostic.</p>
   </div>
   <div class="stage" aria-hidden="true">${stage()}</div>
   <form id="setup">
@@ -420,9 +345,9 @@ function home() {
       ${radio('night', 'nanar', 'Un nanar', 'Les ratés cultes')}
     </div></fieldset>
     <fieldset><legend>Par où on commence ?</legend><div class="seg${nanar ? '' : ' seg3'}">
-      ${nanar ? '' : radio('start', 'film', 'Un film qu’on a aimé', 'On part de lui')}
+      ${nanar ? '' : radio('start', 'film', 'Un film qu’on a aimé', 'On part de son voisinage')}
       ${radio('start', 'style', 'Un style', nanar ? 'Action, SF, horreur…' : 'Comédie, thriller, SF…')}
-      ${radio('start', 'surprise', 'Surprends-nous', 'Des films bien notés de tous styles')}
+      ${radio('start', 'surprise', 'Surprends-nous', 'Tous les styles')}
     </div></fieldset>
     <div class="panel" id="p-film"${start === 'film' ? '' : ' hidden'}>${filmPanel()}</div>
     <div class="panel" id="p-style"${prefs.start === 'style' ? '' : ' hidden'}>${stylePanel()}</div>
@@ -435,7 +360,7 @@ function home() {
       ${inGame ? '<button class="ghost" type="button" data-act="resume">Reprendre la partie</button>' : ''}
     </div>
     <p class="note">${seen.size ? `${seen.size} film${seen.size > 1 ? 's' : ''} déjà vu${seen.size > 1 ? 's' : ''}, écarté${seen.size > 1 ? 's' : ''} · <button type="button" class="link" data-act="reset-seen">Tout remettre en jeu</button> · ` : ''}<button type="button" class="link" data-act="key">Clé TMDB</button></p>
-    <p class="credit">Films et affiches : <a href="https://www.themoviedb.org" target="_blank" rel="noopener noreferrer">TMDB</a>. Ce site utilise l’API TMDB sans être approuvé ni certifié par TMDB.</p>
+    <p class="credit">Carte des goûts : <a href="https://grouplens.org/datasets/movielens/" target="_blank" rel="noopener noreferrer">MovieLens</a> (GroupLens, université du Minnesota), films sortis jusqu’en 2023. Fiches et affiches : <a href="https://www.themoviedb.org" target="_blank" rel="noopener noreferrer">TMDB</a>. Ce site utilise l’API TMDB sans être approuvé ni certifié par TMDB.</p>
   </form>
   <div class="seats" aria-hidden="true"></div>
 </section>`;
@@ -458,43 +383,55 @@ function keyScreen() {
   <p class="small">La clé reste dans ce navigateur, sur cet appareil.</p>
 </section>`;
 }
-const loading = () => `<section class="center"><h2>On prépare la séance</h2><p>${S === null && prefs.start === 'film' && prefs.liked ? `Recherche de films dans la lignée ${esc(ofTitle(nice(prefs.liked.t)))}…` : (prefs.night === 'nanar' ? 'Exhumation des ratés les plus célèbres…' : 'Sélection des premiers films…')}</p><div class="reel" role="progressbar" aria-label="Chargement" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(progress * 100)}"><i style="width:${Math.round(progress * 100)}%"></i></div></section>`;
+const loading = () => `<section class="center"><h2>On prépare la séance</h2><p>${prefs.night !== 'nanar' && prefs.start === 'film' && prefs.liked ? `On cherche le voisinage ${esc(ofTitle(nice(prefs.liked.t)))} sur la carte des goûts…` : (prefs.night === 'nanar' ? 'Exhumation des ratés les plus célèbres…' : 'On déplie la carte des goûts…')}</p><div class="reel" role="progressbar" aria-label="Chargement" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(progress * 100)}"><i style="width:${Math.round(progress * 100)}%"></i></div></section>`;
 function setProgress(v) {
   progress = v;
   const bar = app.querySelector('.reel');
   if (bar) { bar.firstChild.style.width = `${Math.round(v * 100)}%`; bar.setAttribute('aria-valuenow', Math.round(v * 100)) }
 }
 
+const tagList = ts => ts.map(t => esc(DATA.tagNames[t])).join(' · ');
+const styleNames = g => g.styles.map(k => STYLES.find(s => s.k === k)?.l.toLowerCase()).join(' et ');
 function askText(g) {
-  const last = lastPick(g);
-  const veto = g.picks.length && g.picks[g.picks.length - 1].c < 0;
-  const end = g.round === TOTAL - 1 ? ' Dernier choix avant le pronostic.' : '';
-  if (!last) return (g.start === 'style'
-    ? `Côté ${esc(g.styles.map(k => STYLES.find(s => s.k === k)?.l.toLowerCase()).join(' et '))} : lequel vous tente le plus ?`
-    : g.nanar ? 'Pour commencer : quel naufrage vous tente le plus ?' : 'Pour commencer : lequel vous tente le plus ?') + end;
-  if (veto) return `Ni l’un ni l’autre. Autre chose dans la lignée ${ofBold(nice(F(g, last.id).t))} ?${end}`;
-  if (last.kind === 'liked') return `Dans la lignée ${ofBold(nice(F(g, last.id).t))} : lequel vous tente le plus ?${end}`;
-  const lt = nice(F(g, last.id).t);
-  return `Vous avez choisi <b>${esc(lt)}</b>${/[.!?…]$/.test(lt) ? '' : '.'} Dans sa lignée, lequel maintenant ?${end}`;
+  const [la, lb] = g.labels;
+  const last = g.picks[g.picks.length - 1];
+  let lead = '';
+  if (last && last.c < 0) lead = 'Ni l’un ni l’autre : on change de coin. ';
+  else if (g.round === 0 && g.start === 'style') lead = `Côté ${esc(styleNames(g))} : `;
+  else if (g.round === 0 && g.likedInfo) lead = `Autour ${ofBold(nice(g.likedInfo.t))} : `;
+  const q = `plutôt <b class="p0">${tagList(la)}</b> ou <b class="p1">${tagList(lb)}</b> ?`;
+  const end = g.round === E.TOTAL - 1 ? ' Dernier duel avant le pronostic.' : '';
+  return `${lead}${lead && !lead.endsWith('. ') ? 'ce soir' : 'Ce soir'}, ${q}${end}`;
 }
 const metaLine = f => [f.y, f.r ? dur(f.r) : '', f.d].filter(Boolean).map(esc).join(' · ');
 const genreLine = f => [...(f.gn || f.g.map(id => GN[id]).filter(Boolean)).slice(0, 3), f.va ? `★ ${f.va.toFixed(1).replace('.', ',')}` : ''].filter(Boolean).map(esc).join(' · ');
 
 function card(f, i, g) {
-  return `<article class="card">
-    <button class="pick" type="button" data-act="pick" data-i="${i}" aria-label="Plutôt ${esc(nice(f.t))}">${poster(f)}<span class="info"><span class="t">${esc(nice(f.t))}</span><span class="meta">${metaLine(f)}</span><span class="meta">${genreLine(f)}</span><span class="pitch">${esc(nice(f.p))}</span></span></button>
+  return `<article class="card" data-p="${i}">
+    <button class="pick" type="button" data-act="pick" data-i="${i}" aria-label="Plutôt ${esc(nice(f.t))}, ${tagList(g.labels[i])}">${poster(f)}<span class="info"><span class="vibe p${i}">${tagList(g.labels[i])}</span><span class="t">${esc(nice(f.t))}</span><span class="meta">${metaLine(f)}</span><span class="meta">${genreLine(f)}</span><span class="pitch">${esc(nice(f.p))}</span></span></button>
   </article>`;
 }
+// Votre ADN de ce soir : les traits que vos choix ont retenus, du plus fréquent au moins fréquent
+function dnaChips(g, n = 6) {
+  const count = new Map();
+  for (const t of g.dna) count.set(t, (count.get(t) || 0) + 1);
+  const top = [...count].sort((a, b) => b[1] - a[1]).slice(0, n);
+  if (!top.length) return '<span class="chip dim">à découvrir</span>';
+  return top.map(([t, c]) => `<span class="chip${(g.fresh || []).includes(t) ? ' new' : ''}">${esc(DATA.tagNames[t])}${c > 1 ? ` <small>×${c}</small>` : ''}</span>`).join('');
+}
 function duel(g) {
-  const [a, b] = g.duel.map(id => F(g, id));
-  const pips = Array.from({ length: TOTAL }, (_, i) => `<i class="${i < g.round ? 'done' : i === g.round ? 'now' : ''}"></i>`).join('');
-  const canBack = hist.length > 0;
-  return `<section class="duel">
+  const [a, b] = g.duel.map(F);
+  const pips = Array.from({ length: E.TOTAL }, (_, i) => `<i class="${i < g.round ? 'done' : i === g.round ? 'now' : ''}"></i>`).join('');
+  return `<section class="duel${g.round === E.TOTAL - 1 ? ' is-final' : ''}">
   <header class="bar">
-    <button class="ghost" type="button" data-act="back"${canBack ? '' : ' disabled'}>Retour</button>
-    <div class="round"><strong>Duel ${g.round + 1} sur ${TOTAL}</strong><div class="pips" aria-hidden="true">${pips}</div></div>
+    <button class="ghost" type="button" data-act="back"${hist.length ? '' : ' disabled'}>Retour</button>
+    <div class="round"><strong>Duel ${g.round + 1} sur ${E.TOTAL}</strong><div class="pips" aria-hidden="true">${pips}</div></div>
     <button class="ghost" type="button" data-act="quit">Quitter</button>
   </header>
+  <div class="hud">
+    <p class="race"><b data-from="${g.racePrev || g.race}" data-to="${g.race}">${fmt(g.race)}</b> <span>film${g.race > 1 ? 's' : ''} encore en course</span></p>
+    <div class="dna"><span class="lab">Votre ADN ce soir</span>${dnaChips(g)}</div>
+  </div>
   <p class="ask" tabindex="-1">${askText(g)}</p>
   <div class="arena">${card(a, 0, g)}<span class="vs" aria-hidden="true">VS</span>${card(b, 1, g)}</div>
   <div class="foot"><button class="ghost" type="button" data-act="pick" data-i="-1">Ni l’un ni l’autre</button><p class="hint">Au clavier : ← et →, ↓ pour aucun</p></div>
@@ -505,32 +442,36 @@ const ofTitle = t => /^Les /.test(t) ? `des ${t.slice(4)}` : /^Le /.test(t) ? `d
 // « Recommandé à partir de A, B et C » : les films du parcours d'où vient le pronostic
 const andList = a => a.length < 2 ? a.join('') : `${a.slice(0, -1).join(', ')} et ${a[a.length - 1]}`;
 const ofBold = t => { const o = ofTitle(t), k = o.length - (/^(des|du) /.test(o) ? o.length - o.indexOf(' ') - 1 : t.length); return `${esc(o.slice(0, k))}<b>${esc(o.slice(k))}</b>` };
+
+// Pourquoi ce film : ses traits qui collent à votre ADN, et son plus proche voisin parmi vos choix
 function why(g, f) {
-  const src = (g.why?.[f.id] || []).filter((id, k, a) => a.indexOf(id) === k);
-  const picks = src.filter(id => g.src.some(s => s.id === id && s.kind === 'pick')).map(id => nice(F(g, id).t));
-  const liked = g.liked && src.includes(g.liked.id) ? nice(g.liked.t) : '';
-  if (!picks.length && !liked) return '<p class="why">Vous avez écarté tout ce qu’on vous a montré : voici un film dans une autre direction.</p>';
-  if (!picks.length) return `<p class="why">Recommandé à partir ${ofBold(liked)}, votre point de départ.</p>`;
-  const list = `${ofBold(picks[0])}${picks.length > 1 ? `${picks.length > 2 ? ', ' : ' et '}${andList(picks.slice(1).map(t => `<b>${esc(t)}</b>`))}` : ''}`;
-  return `<p class="why">Recommandé à partir ${list}, que vous avez ${picks.length > 1 ? 'choisis' : 'choisi'}${liked ? ` (point de départ : <b>${esc(liked)}</b>)` : ''}.</p>`;
+  const D = DATA, shared = E.sharedTags(D, g, f.i, 3), near = E.closestPick(D, g, f.i);
+  const chips = shared.length ? `<span class="chips">${shared.map(t => `<span class="chip">${esc(D.tagNames[t])}</span>`).join('')}</span>` : '';
+  let nb = '';
+  if (near >= 0) {
+    const k = g.picks.findIndex(p => p.c >= 0 && p.duel[p.c] === near);
+    nb = ` Sur la carte des goûts, c’est un proche voisin de <b>${esc(nice(F(near).t))}</b>, ${k >= 0 ? `choisi au duel ${k + 1}` : 'votre point de départ'}.`;
+  } else if (g.likedInfo) nb = ` Il est dans le voisinage des films que TMDB associe à <b>${esc(nice(g.likedInfo.t))}</b>.`;
+  else nb = ' Vous avez écarté tout ce qu’on vous a montré : voici un film loin de tout ça.';
+  return `<div class="why">${chips ? `<p>Ce qui colle à votre soirée :</p>${chips}` : ''}<p>${nb.trim()}</p></div>`;
 }
 
 // Où le voir en France, et bande-annonce
 const wp = new Map(), wpAsked = new Set();
-async function watchFor(id) {
-  if (wp.has(id)) return fillWatch(id);
-  if (wpAsked.has(id)) return;
-  wpAsked.add(id);
+async function watchFor(i) {
+  if (wp.has(i)) return fillWatch(i);
+  if (wpAsked.has(i)) return;
+  wpAsked.add(i);
   try {
-    const d = await api(`/movie/${id}`, { append_to_response: 'videos,watch/providers', include_video_language: 'fr,en' });
+    const d = await api(`/movie/${F(i).id}`, { append_to_response: 'videos,watch/providers', include_video_language: 'fr,en' });
     const vids = (d.videos?.results || []).filter(v => v.site === 'YouTube' && (v.type === 'Trailer' || v.type === 'Teaser'));
     vids.sort((a, b) => (b.iso_639_1 === 'fr') - (a.iso_639_1 === 'fr') || (b.type === 'Trailer') - (a.type === 'Trailer') || (b.official === true) - (a.official === true));
-    wp.set(id, { fr: d['watch/providers']?.results?.FR || null, trailer: vids[0]?.key || '' });
-  } catch (e) { wp.set(id, { error: true }) }
-  fillWatch(id);
+    wp.set(i, { fr: d['watch/providers']?.results?.FR || null, trailer: vids[0]?.key || '' });
+  } catch (e) { wp.set(i, { error: true }) }
+  fillWatch(i);
 }
 function watchHTML(f) {
-  const w = wp.get(f.id);
+  const w = wp.get(f.i);
   if (!w) return '<p class="small">Recherche des plateformes…</p>';
   const trailer = w.trailer ? `<a class="link" href="https://www.youtube.com/watch?v=${encodeURIComponent(w.trailer)}" target="_blank" rel="noopener noreferrer">Voir la bande-annonce</a>` : '';
   const jw = `<a class="link" href="https://www.justwatch.com/fr/recherche?q=${encodeURIComponent(f.t)}" target="_blank" rel="noopener noreferrer">Chercher sur JustWatch</a>`;
@@ -540,18 +481,30 @@ function watchHTML(f) {
   const rows = groups.map(([k, l]) => `<div class="prov"><span>${l}</span><span class="logos">${fr[k].slice(0, 5).map(p => `<span class="pv">${p.logo_path ? `<img src="${IMG}w92${esc(p.logo_path)}" alt="">` : ''}${esc(p.provider_name)}</span>`).join('')}</span></div>`).join('');
   return `${rows}<p class="small">${fr.link ? `<a class="link" href="${esc(fr.link)}" target="_blank" rel="noopener noreferrer">Voir les offres</a> · ` : ''}${trailer ? `${trailer} · ` : ''}Disponibilités : JustWatch</p>`;
 }
-function fillWatch(id) {
+function fillWatch(i) {
   const el = app.querySelector('#watch');
-  if (el && S && S.screen === 'reveal' && S.cur === id) el.innerHTML = watchHTML(F(S, id));
+  if (el && S && S.screen === 'reveal' && S.cur === i) el.innerHTML = watchHTML(F(i));
 }
 
+function pathHTML(g) {
+  const items = [];
+  if (g.likedInfo) {
+    const l = g.likedInfo;
+    items.push(`<li>${poster({ id: l.id, t: l.t, y: l.y, poster: l.poster, x: axes([]) }, 'w185')}<span><span class="t">${esc(nice(l.t))}</span><span class="meta">Point de départ</span></span></li>`);
+  }
+  g.picks.forEach((p, k) => {
+    const [a, b] = p.duel.map(F);
+    if (p.c < 0) { items.push(`<li class="veto"><span class="x" aria-hidden="true">×</span><span><span class="t">Ni l’un ni l’autre</span><span class="meta">Duel ${k + 1} · ${esc(nice(a.t))}, ${esc(nice(b.t))}</span></span></li>`); return }
+    const w = p.duel[p.c], l = p.duel[1 - p.c], tags = E.contrast(DATA, w, l, 2);
+    items.push(`<li>${poster(F(w), 'w185')}<span><span class="t">${esc(nice(F(w).t))}</span><span class="meta">Duel ${k + 1} · plutôt que ${esc(nice(F(l).t))}</span>${tags.length ? `<span class="vibe p${p.c}">${tagList(tags)}</span>` : ''}</span></li>`);
+  });
+  return `<ol class="path">${items.join('')}</ol>`;
+}
 function reveal(g) {
-  const f = F(g, g.cur);
+  const f = F(g.cur), D = DATA;
   const kicker = g.cur !== g.order[0] ? (g.nanar ? 'Autre nanar :' : 'Autre pronostic :') : g.nanar ? 'Votre nanar du soir' : 'Notre pronostic pour ce soir';
   const watched = g.watched === g.cur;
-  const from = new Set(g.why?.[f.id] || []);
-  const path = g.src.filter(s => s.kind === 'pick' || s.kind === 'liked').map(s => F(g, s.id));
-  const alts = g.order.filter(id => id !== g.cur && !g.tried.includes(id)).slice(0, 2).map(id => F(g, id));
+  const alts = g.order.filter(i => i !== g.cur && !g.tried.includes(i)).slice(0, 3).map(F);
   return `<section class="reveal${g.countdown ? '' : ' lit'}">
   <div class="hero">
     ${poster(f)}
@@ -560,29 +513,31 @@ function reveal(g) {
       <h2 tabindex="-1">${esc(nice(f.t))}</h2>
       <p class="meta">${metaLine(f)}</p>
       <p class="meta">${genreLine(f)}</p>
-      ${!g.nanar && f.va < GOOD ? '<p class="small">Peu de films notés 7/10 ou plus pour ces critères : celui-ci est le mieux placé parmi ceux notés plus de 5.</p>' : ''}
+      <p class="score"><b>${E.match(D, g, f.i)} %</b> de compatibilité <span>· le dernier en course sur ${fmt(g.total)} films</span></p>
+      ${!g.nanar && D.note[f.i] < 7 ? '<p class="small">Peu de films notés 7/10 ou plus pour ces critères : celui-ci est le mieux placé parmi ceux notés plus de 5.</p>' : ''}
       <p class="pitch">${esc(nice(f.p))}</p>
       ${why(g, f)}
       <div class="acts">
         <button class="go" type="button" data-act="${watched ? 'unwatch' : 'watch'}">${watched ? 'Bonne séance !' : 'On le regarde'}</button>
         ${watched ? '' : '<button class="ghost" type="button" data-act="seen">Déjà vu</button><button class="ghost" type="button" data-act="nope">Pas convaincus</button>'}
       </div>
-      <p class="small">${watched ? 'Noté, il ne vous sera plus proposé. <button type="button" class="link" data-act="unwatch">Annuler</button>' : '<button type="button" class="link" data-act="back">Revenir à la dernière question</button> · <button type="button" class="link" data-act="replay">Rejouer</button>'}</p>
+      <p class="small">${watched ? 'Noté, il ne vous sera plus proposé. <button type="button" class="link" data-act="unwatch">Annuler</button>' : '<button type="button" class="link" data-act="back">Revenir au dernier duel</button> · <button type="button" class="link" data-act="replay">Rejouer</button>'}</p>
       <div class="watch" id="watch">${watchHTML(f)}</div>
     </div>
   </div>
   <div class="lower">
     <div>
       <h3>Votre parcours</h3>
-      <ol class="path">${path.map((p, k) => `<li class="${from.has(p.id) ? 'hit' : ''}">${poster(p, 'w185')}<span><span class="t">${esc(nice(p.t))}</span><span class="meta">${k === 0 && g.liked ? 'Point de départ' : `Duel ${g.src.find(s => s.id === p.id).round + 1}`}${from.has(p.id) ? ' · mène au pronostic' : ''}</span></span></li>`).join('')}</ol>
+      ${pathHTML(g)}
+      <div class="dna big"><span class="lab">Votre ADN ce soir</span>${dnaChips(g, 8)}</div>
     </div>
     <div>
-      <h3>${alts.length ? 'Sinon, on a aussi deviné' : 'Plus d’autre pronostic'}</h3>
+      <h3>${alts.length ? 'Juste derrière' : 'Plus d’autre pronostic'}</h3>
       ${alts.length ? '' : '<p class="small">Rejouez pour affiner.</p>'}
-      <div class="planb">${alts.map(a => `<button class="mini" type="button" data-act="swap" data-id="${a.id}" aria-label="Choisir plutôt ${esc(nice(a.t))}">${poster(a, 'w185')}<span><span class="t">${esc(nice(a.t))}</span><span class="meta">${metaLine(a)}</span></span></button>`).join('')}</div>
+      <div class="planb">${alts.map(a => `<button class="mini" type="button" data-act="swap" data-i="${a.i}" aria-label="Choisir plutôt ${esc(nice(a.t))}">${poster(a, 'w185')}<span><span class="t">${esc(nice(a.t))}</span><span class="meta">${metaLine(a)}</span><span class="meta">${E.match(D, g, a.i)} % de compatibilité</span></span></button>`).join('')}</div>
     </div>
   </div>
-  <p class="credit">Films et affiches : <a href="https://www.themoviedb.org/movie/${f.id}" target="_blank" rel="noopener noreferrer">TMDB</a>. Ce site utilise l’API TMDB sans être approuvé ni certifié par TMDB.</p>
+  <p class="credit">Fiche et affiche : <a href="https://www.themoviedb.org/movie/${f.id}" target="_blank" rel="noopener noreferrer">TMDB</a>. Carte des goûts : MovieLens (GroupLens). Ce site utilise l’API TMDB sans être approuvé ni certifié par TMDB.</p>
 </section>`;
 }
 
@@ -596,10 +551,26 @@ function render() {
     window.scrollTo(0, 0);
     if (scr === 'key') app.querySelector('#key')?.focus();
     else if (scr !== 'home') app.querySelector('.ask, h2')?.focus({ preventScroll: true });
+    if (scr === 'duel') countRace();
     lastScreen = k;
   }
   fit();
   if (scr === 'reveal') { if (g.countdown && !cd) countdown(); watchFor(g.cur) }
+}
+// Le compteur de films en course défile jusqu'à sa nouvelle valeur
+function countRace() {
+  const b = app.querySelector('.race b');
+  if (!b) return;
+  const from = +b.dataset.from, to = +b.dataset.to;
+  if (!from || from === to || reduced()) return;
+  const t0 = performance.now(), T = 1100;
+  b.textContent = fmt(from);
+  const step = t => {
+    const k = Math.min(1, (t - t0) / T), e = 1 - (1 - k) ** 3;
+    b.textContent = fmt(Math.round(from + (to - from) * e));
+    if (k < 1 && b.isConnected) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
 }
 
 function pick(i) {
@@ -610,7 +581,7 @@ function pick(i) {
   if (i >= 0 && !reduced()) { app.querySelectorAll('.card').forEach((c, k) => c.classList.add(k === i ? 'win' : 'lose')); anim = wait(420) }
   const slow = setTimeout(() => app.querySelector('.duel')?.classList.add('wait'), 700);
   Promise.all([anim, resolve(g, i)])
-    .then(render, e => { if (S === g && hist.length) S = JSON.parse(hist.pop()); render(); fail(e) })
+    .then(render, e => { if (S === g && hist.length) S = unsnap(hist.pop(), g); render(); fail(e) })
     .finally(() => { clearTimeout(slow); busy = false });
 }
 
@@ -618,23 +589,22 @@ function pick(i) {
 function nextGuess(mark) {
   const g = S;
   if (!g || g.screen !== 'reveal') return;
-  const old = g.cur, next = g.order.find(id => id !== old && !g.tried.includes(id) && !seen.has(id));
-  if (mark) { seen.add(old); saveSeen() }
-  if (!next) { toast(mark ? 'Noté. Plus d’autre pronostic : rejouez pour affiner.' : 'Plus d’autre pronostic : rejouez pour affiner.'); if (mark) render(); return }
+  const old = g.cur, next = g.order.find(i => i !== old && !g.tried.includes(i) && !seen.has(F(i).id));
+  if (mark) { seen.add(F(old).id); saveSeen() }
+  if (next === undefined) { toast(mark ? 'Noté. Plus d’autre pronostic : rejouez pour affiner.' : 'Plus d’autre pronostic : rejouez pour affiner.'); if (mark) render(); return }
   g.tried.push(old); g.cur = next; g.watched = null;
   render(); watchFor(next);
-  toast(mark ? `« ${nice(F(g, old).t)} » écarté, il ne reviendra plus.` : 'Voici notre pronostic suivant.', 'Annuler', () => {
-    if (mark) { seen.delete(old); saveSeen() }
-    if (S === g && g.cur === next) { g.tried = g.tried.filter(id => id !== old); g.cur = old; render() }
+  toast(mark ? `« ${nice(F(old).t)} » écarté, il ne reviendra plus.` : 'Voici le suivant sur la liste.', 'Annuler', () => {
+    if (mark) { seen.delete(F(old).id); saveSeen() }
+    if (S === g && g.cur === next) { g.tried = g.tried.filter(i => i !== old); g.cur = old; render() }
   });
 }
 
 function back() {
   const g = S;
-  if (!g || busy) return;
-  if (!hist.length) return;
+  if (!g || busy || !hist.length) return;
   endCountdown();
-  S = JSON.parse(hist.pop());
+  S = unsnap(hist.pop(), g);
   render();
 }
 
@@ -665,7 +635,7 @@ const ACTS = {
   watch: () => { seen.add(S.cur); saveSeen(); S.watched = S.cur; render() },
   unwatch: () => { seen.delete(S.cur); saveSeen(); S.watched = null; render() },
   replay: () => { S = null; start() },
-  swap: b => { S.cur = +b.dataset.id; render() },
+  swap: b => { S.cur = +b.dataset.i; render(); watchFor(S.cur) },
   like: b => {
     const x = sugg[+b.dataset.i];
     if (!x) return;
