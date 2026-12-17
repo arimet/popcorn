@@ -11,6 +11,14 @@ Six duels d'affiches pour deviner le film de ce soir.
 
 Filtres : époque, durée, films français, « Avec des enfants ».
 
+**Palmarès** : les films primés année par année depuis 1960 (année de la cérémonie), filtrables par prix :
+
+- **Oscars** : meilleur film, meilleur film international, meilleur film d'animation ;
+- **César** : meilleur film, meilleur premier film, meilleur film étranger, meilleur film d'animation ;
+- **Fantastique** : grand prix du festival de Gérardmer, et de celui d'Avoriaz qu'il a remplacé (1973-1993).
+
+Chaque film a sa fiche (prix reçus, résumé, où le voir) et un bouton « Des films dans le même esprit ». Les lauréats sont lus dans les pages de palmarès de Wikipédia en français (`scripts/build_awards.py`), puis reliés à leur fiche TMDB grâce à Wikidata, ou par une recherche titre et année.
+
 ## L'algorithme
 
 Les recommandations « films similaires » de TMDB se sont révélées trop approximatives. Popcorn s'appuie donc sur la recherche en recommandation :
@@ -51,6 +59,7 @@ python3 scripts/build_data.py ml-32m ml-25m public/data/films.json
 VITE_TMDB_KEY=… python3 scripts/tmdb_meta.py public/data/films.json tmdb_cache.json
 VITE_TMDB_KEY=… python3 scripts/tmdb_fetch.py public/data/films.json tmdb_full.jsonl
 python3 scripts/extend_catalog.py public/data/films.json tmdb_full.jsonl   # --eval pour mesurer la précision
+VITE_TMDB_KEY=… python3 scripts/build_awards.py --cache=awards_cache   # palmarès, à relancer après chaque cérémonie
 ```
 
 Déploiement : chaque push sur `main` construit le site et le publie sur GitHub Pages (Settings, Pages, Source : GitHub Actions).

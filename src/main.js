@@ -160,7 +160,7 @@ function poster(f, size = 'w500') {
   const dom = order[0], P = PAL[dom][r() < .5 ? 0 : 1], font = FONT[dom], cw = CW[font];
   const t = nice(f.t), lw = Math.max(1, ...t.split(/\s+/).map(w => w.length));
   const s = Math.min(86 / (lw * cw), Math.sqrt(38 * 86 * .7 / (Math.max(1, t.length) * cw)), 24);
-  const img = f.poster ? `<img src="${IMG}${size}${esc(f.poster)}" alt="" decoding="async">` : '';
+  const img = f.poster ? `<img src="${IMG}${size}${esc(f.poster)}" alt="" decoding="async" loading="lazy">` : '';
   return `<div class="poster f-${font}" style="--pb:${P[0]};--pi:${P[2]}" aria-hidden="true"><svg viewBox="0 0 100 93" preserveAspectRatio="xMidYMid slice">${motif(dom, P, ACC[order[1]], r)}</svg><div class="pz"><span class="pm">${esc([f.d, f.y].filter(Boolean).join(' · '))}</span><span class="pt" style="--s:${s.toFixed(2)}">${esc(t)}</span></div>${img}</div>`;
 }
 const blank = () => '<div class="poster ph" aria-hidden="true"></div>';
@@ -233,7 +233,7 @@ async function finish(g) {
   order = order.slice(0, 6);
   await preload(F(order[0]));
   Object.assign(g, { order, tried: [], cur: order[0], watched: null, screen: 'reveal', countdown: true });
-  watchFor(g.cur);
+  watchFor(F(g.cur));
 }
 async function resolve(g, i) {
   hist.push(snap({ ...g, screen: 'duel' }));
@@ -359,7 +359,8 @@ const RESUME = { duel: 'Reprendre la partie', reveal: 'Revoir le pronostic', lis
 function home() {
   const back = S && S.screen === 'home' && S.prev ? RESUME[S.prev] : '';
   const nanar = prefs.night === 'nanar', start = nanar && prefs.start === 'film' ? 'surprise' : prefs.start;
-  return `<section class="home">
+  return `<nav class="homenav"><button class="ghost sm" type="button" data-act="awards">Palmarès des prix</button></nav>
+<section class="home">
   <div class="intro">
     <h1>Popcorn</h1>
     <p class="lede">Le film de ce soir, en six duels d’affiches. Ou tout de suite, à partir d’un film ou d’un genre.</p>
@@ -492,20 +493,21 @@ function why(g, f) {
 
 // Où le voir en France, et bande-annonce
 const wp = new Map(), wpAsked = new Set();
-async function watchFor(i) {
-  if (wp.has(i)) return fillWatch(i);
+async function watchFor(f) {
+  const i = f.id;
+  if (wp.has(i)) return fillWatch(f);
   if (wpAsked.has(i)) return;
   wpAsked.add(i);
   try {
-    const d = await api(`/movie/${F(i).id}`, { append_to_response: 'videos,watch/providers', include_video_language: 'fr,en' });
+    const d = await api(`/movie/${i}`, { append_to_response: 'videos,watch/providers', include_video_language: 'fr,en' });
     const vids = (d.videos?.results || []).filter(v => v.site === 'YouTube' && (v.type === 'Trailer' || v.type === 'Teaser'));
     vids.sort((a, b) => (b.iso_639_1 === 'fr') - (a.iso_639_1 === 'fr') || (b.type === 'Trailer') - (a.type === 'Trailer') || (b.official === true) - (a.official === true));
     wp.set(i, { fr: d['watch/providers']?.results?.FR || null, trailer: vids[0]?.key || '' });
   } catch (e) { wp.set(i, { error: true }) }
-  fillWatch(i);
+  fillWatch(f);
 }
 function watchHTML(f) {
-  const w = wp.get(f.i);
+  const w = wp.get(f.id);
   if (!w) return '<p class="small">Recherche des plateformes…</p>';
   const trailer = w.trailer ? `<a class="link" href="https://www.youtube.com/watch?v=${encodeURIComponent(w.trailer)}" target="_blank" rel="noopener noreferrer">Voir la bande-annonce</a>` : '';
   const jw = `<a class="link" href="https://www.justwatch.com/fr/recherche?q=${encodeURIComponent(f.t)}" target="_blank" rel="noopener noreferrer">Chercher sur JustWatch</a>`;
@@ -515,9 +517,9 @@ function watchHTML(f) {
   const rows = groups.map(([k, l]) => `<div class="prov"><span>${l}</span><span class="logos">${fr[k].slice(0, 5).map(p => `<span class="pv">${p.logo_path ? `<img src="${IMG}w92${esc(p.logo_path)}" alt="">` : ''}${esc(p.provider_name)}</span>`).join('')}</span></div>`).join('');
   return `${rows}<p class="small">${fr.link ? `<a class="link" href="${esc(fr.link)}" target="_blank" rel="noopener noreferrer">Voir les offres</a> · ` : ''}${trailer ? `${trailer} · ` : ''}Disponibilités : JustWatch</p>`;
 }
-function fillWatch(i) {
-  const el = app.querySelector('#watch');
-  if (el && S && (S.screen === 'reveal' || S.screen === 'fiche') && S.cur === i) el.innerHTML = watchHTML(F(i));
+function fillWatch(f) {
+  const el = app.querySelector(`#watch[data-id="${f.id}"]`);
+  if (el) el.innerHTML = watchHTML(f);
 }
 
 function pathHTML(g) {
@@ -556,7 +558,7 @@ function reveal(g) {
         ${watched ? '' : '<button class="ghost" type="button" data-act="seen">Déjà vu</button><button class="ghost" type="button" data-act="nope">Pas convaincus</button>'}
       </div>
       <p class="small">${watched ? 'Noté, il ne vous sera plus proposé. <button type="button" class="link" data-act="unwatch">Annuler</button>' : '<button type="button" class="link" data-act="back">Revenir au dernier duel</button> · <button type="button" class="link" data-act="replay">Rejouer</button>'}</p>
-      <div class="watch" id="watch">${watchHTML(f)}</div>
+      <div class="watch" id="watch" data-id="${f.id}">${watchHTML(f)}</div>
     </div>
   </div>
   <div class="lower">
@@ -576,7 +578,7 @@ function reveal(g) {
 }
 
 // Barre du haut, sur tous les écrans sauf l'accueil
-const topbar = scr => `<header class="top"><button class="brand" type="button" data-act="home" aria-label="Popcorn, retour à l’accueil">Popcorn</button>${scr === 'key' && !apiKey ? '' : '<button class="ghost sm" type="button" data-act="home">Accueil</button>'}</header>`;
+const topbar = scr => `<header class="top"><button class="brand" type="button" data-act="home" aria-label="Popcorn, retour à l’accueil">Popcorn</button>${scr === 'key' && !apiKey ? '' : `<nav class="nav">${scr === 'awards' ? '' : '<button class="ghost sm" type="button" data-act="awards">Palmarès</button>'}<button class="ghost sm" type="button" data-act="home">Accueil</button></nav>`}</header>`;
 
 // Suggestions directes
 const filtersLine = g => [g.nanar ? 'Nanars' : 'Bons films', g.era ? `depuis ${g.era}` : '', g.french ? 'français' : '', g.time ? `${dur(g.time).replace(' 00', '')} max` : '', g.kids ? 'avec des enfants' : ''].filter(Boolean).join(' · ');
@@ -628,7 +630,91 @@ function fiche(g) {
         ${watched ? '' : '<button class="ghost" type="button" data-act="fseen">Déjà vu</button>'}
       </div>
       ${watched ? '<p class="small">Noté, il ne vous sera plus proposé. <button type="button" class="link" data-act="unwatch">Annuler</button></p>' : ''}
-      <div class="watch" id="watch">${watchHTML(f)}</div>
+      <div class="watch" id="watch" data-id="${f.id}">${watchHTML(f)}</div>
+    </div>
+  </div>
+</section>`;
+}
+
+// Palmarès : Oscars, César et grand prix du cinéma fantastique, année par année (données : Wikipédia, fiches : TMDB)
+const AWARDS = {
+  oscar: { l: 'Oscars', c: { film: 'Meilleur film', intl: 'Meilleur film international', anim: 'Meilleur film d’animation' } },
+  cesar: { l: 'César', c: { film: 'Meilleur film', premier: 'Meilleur premier film', etranger: 'Meilleur film étranger', anim: 'Meilleur film d’animation' } },
+  fant: { l: 'Fantastique', c: { gerardmer: 'Grand Prix de Gérardmer', avoriaz: 'Grand Prix d’Avoriaz' } }
+};
+const AWS = { data: null, filter: 'all', cur: null, scrollY: 0 };
+const FILMSX = new Map();
+// Un film du palmarès : celui de la carte des goûts s'il y est, sinon une fiche à part
+function FX(id) {
+  const i = DATA?.byTmdb.get(id);
+  if (i !== undefined) return F(i);
+  if (!FILMSX.has(id)) {
+    const e = AWS.data?.find(x => x.id === id) || {};
+    FILMSX.set(id, { i: null, id, t: e.t || '', y: e.fy, p: '', poster: e.p || '', g: [], va: 0, x: axes([]) });
+  }
+  return FILMSX.get(id);
+}
+// La partie en cours reste de côté, pour pouvoir la reprendre depuis l'accueil
+function parkGame() { if (S && S.screen !== 'home') { S.prev = S.screen; S.screen = 'home' } }
+async function openAwards() {
+  if (busy) return;
+  endCountdown(); parkGame();
+  if (!AWS.data) {
+    busy = true;
+    try {
+      const r = await fetch(`${import.meta.env.BASE_URL}data/awards.json`);
+      if (!r.ok) throw new Error(`awards ${r.status}`);
+      AWS.data = (await r.json()).awards;
+      loadFilms().catch(() => null);
+    } catch (e) { console.error(e); toast('Impossible de charger le palmarès. Vérifiez la connexion.'); return }
+    finally { busy = false }
+  }
+  view = 'awards'; render();
+}
+const awardLabel = e => `${AWARDS[e.a].l} · ${AWARDS[e.a].c[e.c]}`;
+const awardShort = e => e.a === 'fant' ? AWARDS.fant.c[e.c] : `${e.a === 'oscar' ? 'Oscar' : 'César'} · ${AWARDS[e.a].c[e.c]}`;
+const ORDER = { oscar: 0, cesar: 1, fant: 2 }, CORDER = { film: 0, intl: 1, etranger: 1, premier: 2, anim: 3, gerardmer: 0, avoriaz: 0 };
+function awardsScreen() {
+  const all = AWS.data || [];
+  const list = all.filter(e => AWS.filter === 'all' || e.a === AWS.filter);
+  const years = [...new Set(list.map(e => e.y))].sort((a, b) => b - a);
+  const decades = [...new Set(years.map(y => Math.floor(y / 10) * 10))];
+  const fbtn = (f, l) => `<button type="button" class="chipbtn" data-act="afilter" data-f="${f}" aria-pressed="${AWS.filter === f}">${l}</button>`;
+  // Un film primé plusieurs fois la même année n'a qu'une vignette, avec tous ses prix
+  const tile = es => { const e = es[0]; return `<button class="tile atile" type="button" data-act="aopen" data-id="${e.id}">${poster({ id: e.id, t: e.t, y: e.fy, poster: e.p, x: axes([]) }, 'w342')}<span class="badges">${es.map(x => `<span class="badge b-${x.a}">${esc(awardShort(x))}</span>`).join('')}</span><span class="t">${esc(nice(e.t))}</span><span class="meta">${e.fy || ''}${seen.has(e.id) ? ' · déjà vu' : ''}</span></button>` };
+  const byFilm = es => { const m = new Map(); for (const e of es) m.set(e.id, [...(m.get(e.id) || []), e]); return [...m.values()] };
+  return `<section class="list awards">
+  <header class="lhead">
+    <p class="kicker">Palmarès</p>
+    <h2 tabindex="-1">Les films primés, année par année</h2>
+    <p class="sub">Oscars, César, et le grand prix du cinéma fantastique : festival de Gérardmer, et d’Avoriaz jusqu’en 1993. Année de la cérémonie.</p>
+    <div class="chips afilters">${fbtn('all', 'Tous les prix')}${fbtn('oscar', 'Oscars')}${fbtn('cesar', 'César')}${fbtn('fant', 'Fantastique')}</div>
+    <nav class="decades" aria-label="Aller à une décennie">${decades.map(d => `<button type="button" class="link" data-act="ayear" data-y="${years.find(y => y < d + 10)}">${d}s</button>`).join('')}</nav>
+  </header>
+  ${years.map(y => `<section class="yrow" id="y${y}" aria-labelledby="h${y}"><h3 id="h${y}">${y}</h3><div class="grid ygrid">${byFilm(list.filter(e => e.y === y).sort((a, b) => ORDER[a.a] - ORDER[b.a] || CORDER[a.c] - CORDER[b.c])).map(tile).join('')}</div></section>`).join('')}
+  <p class="credit">Palmarès : <a href="https://fr.wikipedia.org" target="_blank" rel="noopener noreferrer">Wikipédia</a>. Fiches et affiches : <a href="https://www.themoviedb.org" target="_blank" rel="noopener noreferrer">TMDB</a>.</p>
+</section>`;
+}
+function awardFiche() {
+  const f = FX(AWS.cur);
+  if (!f.gn && !f.loading) { f.loading = true; enrich(f).then(() => { if (view === 'afiche' && AWS.cur === f.id) render() }, () => null) }
+  const prizes = (AWS.data || []).filter(e => e.id === f.id).sort((a, b) => a.y - b.y);
+  const isSeen = seen.has(f.id);
+  return `<section class="reveal lit fiche">
+  <button class="ghost backlist" type="button" data-act="aback">← Retour au palmarès</button>
+  <div class="hero">
+    ${poster(f)}
+    <div class="txt">
+      <p class="kicker">Palmarès</p>
+      <h2 tabindex="-1">${esc(nice(f.t))}</h2>
+      ${f.gn ? `<p class="meta">${metaLine(f)}</p><p class="meta">${genreLine(f)}</p>` : `<p class="meta">${f.y || ''}</p>`}
+      <div class="prizes">${prizes.map(e => `<span class="badge b-${e.a}">${esc(awardLabel(e))} ${e.y}</span>`).join('')}</div>
+      <p class="pitch">${esc(nice(f.p || ''))}</p>
+      <div class="acts">
+        <button class="go" type="button" data-act="alike">Des films dans le même esprit</button>
+        <button class="ghost" type="button" data-act="aseen" aria-pressed="${isSeen}">${isSeen ? 'Vu ✓' : 'Déjà vu'}</button>
+      </div>
+      <div class="watch" id="watch" data-id="${f.id}">${watchHTML(f)}</div>
     </div>
   </div>
 </section>`;
@@ -637,10 +723,10 @@ function fiche(g) {
 let lastScreen = '';
 function render() {
   const g = S;
-  const scr = !apiKey || view === 'key' ? 'key' : view === 'loading' ? 'loading' : !g ? 'home' : g.screen;
-  const body = scr === 'key' ? keyScreen() : scr === 'loading' ? loading() : scr === 'home' ? home() : scr === 'reveal' ? reveal(g) : scr === 'list' ? listScreen(g) : scr === 'fiche' ? fiche(g) : duel(g);
+  const scr = !apiKey || view === 'key' ? 'key' : view === 'loading' ? 'loading' : view === 'awards' || view === 'afiche' ? view : !g ? 'home' : g.screen;
+  const body = scr === 'key' ? keyScreen() : scr === 'loading' ? loading() : scr === 'home' ? home() : scr === 'reveal' ? reveal(g) : scr === 'list' ? listScreen(g) : scr === 'fiche' ? fiche(g) : scr === 'awards' ? awardsScreen() : scr === 'afiche' ? awardFiche() : duel(g);
   app.innerHTML = (scr === 'home' ? '' : topbar(scr)) + body;
-  const k = g && !['key', 'loading', 'home'].includes(scr) ? `${scr}-${g.round}-${g.cur ?? ''}` : scr;
+  const k = scr === 'afiche' ? `afiche-${AWS.cur}` : g && !['key', 'loading', 'home', 'awards'].includes(scr) ? `${scr}-${g.round}-${g.cur ?? ''}` : scr;
   if (k !== lastScreen) {
     window.scrollTo(0, 0);
     if (scr === 'key') app.querySelector('#key')?.focus();
@@ -649,8 +735,10 @@ function render() {
     lastScreen = k;
   }
   fit();
-  if (scr === 'reveal') { if (g.countdown && !cd) countdown(); watchFor(g.cur) }
-  if (scr === 'fiche') watchFor(g.cur);
+  if (scr === 'reveal') { if (g.countdown && !cd) countdown(); watchFor(F(g.cur)) }
+  if (scr === 'fiche') watchFor(F(g.cur));
+  if (scr === 'afiche') watchFor(FX(AWS.cur));
+  if (scr === 'awards' && AWS.scrollY) { window.scrollTo(0, AWS.scrollY); AWS.scrollY = 0 }
   if (scr === 'list' && g.scrollY) { window.scrollTo(0, g.scrollY); g.scrollY = 0 }
 }
 // Le compteur de films en course défile jusqu'à sa nouvelle valeur
@@ -689,7 +777,7 @@ function nextGuess(mark) {
   if (mark) { seen.add(F(old).id); saveSeen() }
   if (next === undefined) { toast(mark ? 'Noté. Plus d’autre pronostic : rejouez pour affiner.' : 'Plus d’autre pronostic : rejouez pour affiner.'); if (mark) render(); return }
   g.tried.push(old); g.cur = next; g.watched = null;
-  render(); watchFor(next);
+  render(); watchFor(F(next));
   toast(mark ? `« ${nice(F(old).t)} » écarté, il ne reviendra plus.` : 'Voici le suivant sur la liste.', 'Annuler', () => {
     if (mark) { seen.delete(F(old).id); saveSeen() }
     if (S === g && g.cur === next) { g.tried = g.tried.filter(i => i !== old); g.cur = old; render() }
@@ -729,8 +817,19 @@ const ACTS = {
   home: () => {
     if (busy) return;
     endCountdown();
-    if (S && S.screen !== 'home') { S.prev = S.screen; S.screen = 'home' }
+    parkGame();
     view = null; render();
+  },
+  awards: () => openAwards(),
+  afilter: b => { AWS.filter = b.dataset.f; render() },
+  ayear: b => document.getElementById(`y${b.dataset.y}`)?.scrollIntoView({ behavior: reduced() ? 'auto' : 'smooth', block: 'start' }),
+  aopen: b => { AWS.scrollY = window.scrollY; AWS.cur = +b.dataset.id; view = 'afiche'; render() },
+  aback: () => { view = 'awards'; render() },
+  aseen: () => { const f = FX(AWS.cur); if (seen.has(f.id)) seen.delete(f.id); else seen.add(f.id); saveSeen(); render() },
+  alike: () => {
+    const f = FX(AWS.cur);
+    Object.assign(prefs, { night: 'good', start: 'film', liked: { id: f.id, t: f.t, y: f.y, poster: f.poster || '' } }); savePrefs();
+    view = null; launch('direct');
   },
   resume: () => { S.screen = S.prev || 'duel'; S.prev = null; render() },
   direct: () => launch('direct'),
@@ -752,7 +851,7 @@ const ACTS = {
   watch: () => { seen.add(S.cur); saveSeen(); S.watched = S.cur; render() },
   unwatch: () => { seen.delete(S.cur); saveSeen(); S.watched = null; render() },
   replay: () => { S = null; start() },
-  swap: b => { S.cur = +b.dataset.i; render(); watchFor(S.cur) },
+  swap: b => { S.cur = +b.dataset.i; render(); watchFor(F(S.cur)) },
   like: b => {
     const x = sugg[+b.dataset.i];
     if (!x) return;
