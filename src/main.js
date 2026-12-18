@@ -640,7 +640,19 @@ function fiche(g) {
 const AWARDS = {
   oscar: { l: 'Oscars', c: { film: 'Meilleur film', intl: 'Meilleur film international', anim: 'Meilleur film d’animation' } },
   cesar: { l: 'César', c: { film: 'Meilleur film', premier: 'Meilleur premier film', etranger: 'Meilleur film étranger', anim: 'Meilleur film d’animation' } },
-  fant: { l: 'Fantastique', c: { gerardmer: 'Grand Prix de Gérardmer', avoriaz: 'Grand Prix d’Avoriaz' } }
+  fant: { l: 'Fantastique', c: { gerardmer: 'Grand Prix de Gérardmer', avoriaz: 'Grand Prix d’Avoriaz' } },
+  sf: { l: 'Science-fiction', c: { saturn: 'Saturn Award du meilleur film de SF' } },
+  // Pas de grand prix de référence : le mieux noté de l'année écoulée, d'après la carte des goûts
+  thriller: { l: 'Thriller', c: { top: 'Thriller le mieux noté' } },
+  western: { l: 'Western', c: { top: 'Western le mieux noté' } }
+};
+// Ce que montre chaque filtre du palmarès
+const AWNOTE = {
+  all: 'Par année de cérémonie, qui récompense les films de l’année précédente. Thriller et western n’ont pas de grand prix : on y montre le film le mieux noté de l’année écoulée.',
+  fant: 'Grand prix du festival de Gérardmer, et de celui d’Avoriaz jusqu’en 1993.',
+  sf: 'Saturn Award du meilleur film de science-fiction. Pas de cérémonie certaines années.',
+  thriller: 'Pas de grand prix de référence : le thriller le mieux noté de l’année écoulée sur Popcorn. Les années sans film assez bien noté restent vides.',
+  western: 'Pas de grand prix de référence : le western le mieux noté de l’année écoulée sur Popcorn. Les années sans film assez bien noté restent vides.'
 };
 const AWS = { data: null, filter: 'all', cur: null, scrollY: 0 };
 const FILMSX = new Map();
@@ -671,9 +683,9 @@ async function openAwards() {
   }
   view = 'awards'; render();
 }
-const awardLabel = e => `${AWARDS[e.a].l} · ${AWARDS[e.a].c[e.c]}`;
-const awardShort = e => e.a === 'fant' ? AWARDS.fant.c[e.c] : `${e.a === 'oscar' ? 'Oscar' : 'César'} · ${AWARDS[e.a].c[e.c]}`;
-const ORDER = { oscar: 0, cesar: 1, fant: 2 }, CORDER = { film: 0, intl: 1, etranger: 1, premier: 2, anim: 3, gerardmer: 0, avoriaz: 0 };
+const awardShort = e => e.c === 'top' ? `${AWARDS[e.a].c.top} de ${e.fy}` : e.a === 'fant' || e.a === 'sf' ? AWARDS[e.a].c[e.c] : `${e.a === 'oscar' ? 'Oscar' : 'César'} · ${AWARDS[e.a].c[e.c]}`;
+const awardLabel = e => e.c === 'top' ? awardShort(e) : `${e.a === 'fant' || e.a === 'sf' ? AWARDS[e.a].c[e.c] : `${AWARDS[e.a].l} · ${AWARDS[e.a].c[e.c]}`} ${e.y}`;
+const ORDER = { oscar: 0, cesar: 1, fant: 2, sf: 3, thriller: 4, western: 5 }, CORDER = { film: 0, intl: 1, etranger: 1, premier: 2, anim: 3, gerardmer: 0, avoriaz: 0, saturn: 0, top: 0 };
 function awardsScreen() {
   const all = AWS.data || [];
   const list = all.filter(e => AWS.filter === 'all' || e.a === AWS.filter);
@@ -687,8 +699,8 @@ function awardsScreen() {
   <header class="lhead">
     <p class="kicker">Palmarès</p>
     <h2 tabindex="-1">Les films primés, année par année</h2>
-    <p class="sub">Oscars, César, et le grand prix du cinéma fantastique : festival de Gérardmer, et d’Avoriaz jusqu’en 1993. Année de la cérémonie.</p>
-    <div class="chips afilters">${fbtn('all', 'Tous les prix')}${fbtn('oscar', 'Oscars')}${fbtn('cesar', 'César')}${fbtn('fant', 'Fantastique')}</div>
+    <p class="sub">${AWNOTE[AWS.filter] || AWNOTE.all}</p>
+    <div class="chips afilters">${fbtn('all', 'Tous les prix')}${fbtn('oscar', 'Oscars')}${fbtn('cesar', 'César')}${fbtn('fant', 'Fantastique')}${fbtn('sf', 'Science-fiction')}${fbtn('thriller', 'Thriller')}${fbtn('western', 'Western')}</div>
     <nav class="decades" aria-label="Aller à une décennie">${decades.map(d => `<button type="button" class="link" data-act="ayear" data-y="${years.find(y => y < d + 10)}">${d}s</button>`).join('')}</nav>
   </header>
   ${years.map(y => `<section class="yrow" id="y${y}" aria-labelledby="h${y}"><h3 id="h${y}">${y}</h3><div class="grid ygrid">${byFilm(list.filter(e => e.y === y).sort((a, b) => ORDER[a.a] - ORDER[b.a] || CORDER[a.c] - CORDER[b.c])).map(tile).join('')}</div></section>`).join('')}
@@ -708,7 +720,7 @@ function awardFiche() {
       <p class="kicker">Palmarès</p>
       <h2 tabindex="-1">${esc(nice(f.t))}</h2>
       ${f.gn ? `<p class="meta">${metaLine(f)}</p><p class="meta">${genreLine(f)}</p>` : `<p class="meta">${f.y || ''}</p>`}
-      <div class="prizes">${prizes.map(e => `<span class="badge b-${e.a}">${esc(awardLabel(e))} ${e.y}</span>`).join('')}</div>
+      <div class="prizes">${prizes.map(e => `<span class="badge b-${e.a}">${esc(awardLabel(e))}</span>`).join('')}</div>
       <p class="pitch">${esc(nice(f.p || ''))}</p>
       <div class="acts">
         <button class="go" type="button" data-act="alike">Des films dans le même esprit</button>

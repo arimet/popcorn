@@ -16,8 +16,10 @@ Filtres : époque, durée, films français, « Avec des enfants ».
 - **Oscars** : meilleur film, meilleur film international, meilleur film d'animation ;
 - **César** : meilleur film, meilleur premier film, meilleur film étranger, meilleur film d'animation ;
 - **Fantastique** : grand prix du festival de Gérardmer, et de celui d'Avoriaz qu'il a remplacé (1973-1993).
+- **Science-fiction** : Saturn Award du meilleur film de science-fiction ;
+- **Thriller** et **western** : ces genres n'ont pas de grand prix de référence. Popcorn montre le film le mieux noté de l'année d'après sa carte des goûts, rangé avec les cérémonies de l'année suivante. Il faut qu'il soit classé dans le genre par MovieLens et par TMDB, assez vu, et bien noté (7,2 pour le thriller, 6,9 pour le western) : les années sans film assez bon restent vides.
 
-Chaque film a sa fiche (prix reçus, résumé, où le voir) et un bouton « Des films dans le même esprit ». Les lauréats sont lus dans les pages de palmarès de Wikipédia en français (`scripts/build_awards.py`), puis reliés à leur fiche TMDB grâce à Wikidata, ou par une recherche titre et année.
+Chaque film a sa fiche (prix reçus, résumé, où le voir) et un bouton « Des films dans le même esprit ». Les lauréats des prix sont lus dans les pages de palmarès de Wikipédia en français (`scripts/build_awards.py`), puis reliés à leur fiche TMDB grâce à Wikidata, ou par une recherche titre et année.
 
 ## L'algorithme
 

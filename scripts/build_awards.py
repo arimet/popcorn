@@ -6,7 +6,8 @@ on n'en garde que des faits : année, prix, film). Chaque film est relié à sa 
 TMDB de Wikidata (P4947) quand il existe, sinon par une recherche titre + année sur TMDB.
 
 Fantastique : grand prix du festival de Gérardmer (depuis 1994), et de celui d'Avoriaz qu'il a remplacé
-(1973-1993).
+(1973-1993). Science-fiction : Saturn Award du meilleur film de science-fiction.
+Thriller et western : pas de prix de référence, donc le film le mieux noté de l'année dans public/data/films.json.
 
 Usage :
   set -a; . ./.env.local; set +a        # VITE_TMDB_KEY
@@ -33,10 +34,17 @@ PAGES = [
     ('cesar', 'anim', "César du meilleur film d'animation", 'Palmarès'),
     ('fant', 'gerardmer', 'Festival international du film fantastique de Gérardmer', 'Grand prix du festival'),
     ('fant', 'avoriaz', "Festival international du film fantastique d'Avoriaz", 'Grand Prix'),
+    ('sf', 'saturn', 'Saturn Award du meilleur film de science-fiction', 'Palmarès'),
 ]
+# Genres sans grand prix de référence : le film le mieux noté de l'année, d'après la carte des goûts.
+# (clé, genre MovieLens, genre TMDB, note minimale). Rangé avec les cérémonies de l'année suivante,
+# comme un prix qui récompenserait les films de l'année écoulée.
+TOPS = [('thriller', 'Thriller', 53, 7.2), ('western', 'Western', 37, 6.9)]
+FILMS = os.path.join(ROOT, 'public', 'data', 'films.json')
 # Repères qui doivent apparaître : (prix, catégorie, année de cérémonie, identifiant TMDB)
 ANCHORS = [('oscar', 'film', 2020, 496243), ('oscar', 'intl', 2020, 496243), ('cesar', 'film', 2024, 915935),
-           ('oscar', 'anim', 2002, 808), ('fant', 'gerardmer', 2015, 270303)]
+           ('oscar', 'anim', 2002, 808), ('fant', 'gerardmer', 2015, 270303), ('sf', 'saturn', 2010, 19995),
+           ('western', 'top', 2013, 68718)]
 
 
 class Net:
@@ -77,7 +85,7 @@ def wiki(net, params):
 # --- Lecture du palmarès dans le wikitexte -------------------------------------------------------
 
 YEAR = re.compile(r"\[\[[^\]|]*\|\s*'*((?:19|20)\d\d)'*\s*\]\]")
-LINK = re.compile(r"''+\s*(?:\{\{[^|{}]+\|\s*'*)?\s*\[\[([^\]|]+)(?:\|((?:[^\[\]{}]|\{\{[^{}]*\}\})+))?\]\]")
+LINK = re.compile(r"''+\s*(?:\{\{(?:[^|{}]+\|)+\s*'*)?\s*\[\[([^\]|]+)(?:\|((?:[^\[\]{}]|\{\{[^{}]*\}\})+))?\]\]")
 PLAIN = re.compile(r"(?<!')''([^'\[\]{}|\n]{2,})''(?!')")
 RECORD_START = re.compile(r"^[\s*'|]*(?:rowspan=\"?\d+\"?\s*\|\s*'*)?$")
 
@@ -110,6 +118,8 @@ def winners(w, name):
         if re.search(r'ex[ -]a?æ?e?quo', head, re.I):
             # Plusieurs lauréats : les lignes suivantes en gras
             found = [x for x in re.finditer(r"^\*\*\s*'''''\[\[([^\]|]+)(?:\|([^\]]+))?\]\]", rec, re.M)]
+            # … ou sur la même ligne
+            found = found or list(re.finditer(r"'''''\[\[([^\]|]+)(?:\|([^\]]+))?\]\]", head))
             out += [(y, x.group(1).strip(), clean(x.group(2) or x.group(1))) for x in found]
             continue
         t = LINK.search(head)
@@ -178,6 +188,29 @@ class Tmdb:
         return best and best[1]
 
 
+def top_rated(t):
+    """Le film le mieux noté de chaque année, par genre, parmi les films assez vus pour que la note compte."""
+    d = json.load(open(FILMS))
+    G, est = d['genres'], set(d['est'])
+    docu = 1 << G.index('Documentary')
+    last = time.gmtime().tm_year - 1  # l'année en cours n'est pas finie
+    out = []
+    for key, gname, gid, floor in TOPS:
+        bit = 1 << G.index(gname)
+        for fy in range(FIRST - 1, last + 1):
+            c = [i for i in range(len(d['tmdb'])) if d['year'][i] == fy and d['genre'][i] & bit and not d['genre'][i] & docu
+                 and d['runtime'][i] >= 60 and d['note'][i] >= floor and d['votes'][i] >= (2000 if i in est else 500)]
+            for i in sorted(c, key=lambda i: -d['note'][i])[:10]:
+                x = t.call(f"/movie/{d['tmdb'][i]}", language='fr-FR')
+                # Le genre doit aussi être celui de TMDB : MovieLens classe « thriller » des films comme Spotlight
+                if not x or gid not in [g['id'] for g in x.get('genres', [])]: continue
+                out.append({'y': fy + 1, 'a': key, 'c': 'top', 'id': x['id'], 't': x.get('title') or d['title'][i],
+                            'fy': fy, 'p': x.get('poster_path') or '', 'n': d['note'][i]})
+                break
+        print(f'{key:8} {sum(e["a"] == key for e in out):3} années')
+    return out
+
+
 def main():
     key = os.environ.get('VITE_TMDB_KEY')
     if not key: sys.exit('VITE_TMDB_KEY manquante (set -a; . ./.env.local; set +a)')
@@ -205,6 +238,7 @@ def main():
             print('  année suspecte', a, c, y, title, '->', d['id'], d.get('title'), fy)
         out.append({'y': y, 'a': a, 'c': c, 'id': d['id'], 't': d.get('title') or d.get('original_title') or title,
                     'fy': fy, 'p': d.get('poster_path') or ''})
+    out += top_rated(t)
     seen, uniq = set(), []
     for e in sorted(out, key=lambda e: (-e['y'], e['a'], e['c'], e['id'])):
         k = (e['y'], e['a'], e['c'], e['id'])
@@ -213,7 +247,7 @@ def main():
         ok = any(e['a'] == a and e['c'] == c and e['y'] == y and e['id'] == i for e in uniq)
         print('repère', a, c, y, i, 'OK' if ok else 'ABSENT')
     for m in missing: print('non trouvé sur TMDB :', *m)
-    json.dump({'source': 'Wikipédia (palmarès) et TMDB (fiches)', 'awards': uniq}, open(OUT, 'w'), ensure_ascii=False, separators=(',', ':'))
+    json.dump({'source': 'Wikipédia (palmarès), carte des goûts Popcorn (mieux notés) et TMDB (fiches)', 'awards': uniq}, open(OUT, 'w'), ensure_ascii=False, separators=(',', ':'))
     print(len(uniq), 'prix ->', OUT)
 
 
