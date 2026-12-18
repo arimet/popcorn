@@ -19,7 +19,7 @@ Filtres : époque, durée, films français, « Avec des enfants ».
 - **Science-fiction** : Saturn Award du meilleur film de science-fiction ;
 - **Thriller** et **western** : ces genres n'ont pas de grand prix de référence. Popcorn montre le film le mieux noté de l'année d'après sa carte des goûts, rangé avec les cérémonies de l'année suivante. Il faut qu'il soit classé dans le genre par MovieLens et par TMDB, assez vu, et bien noté (7,2 pour le thriller, 6,9 pour le western) : les années sans film assez bon restent vides.
 
-Chaque film a sa fiche (prix reçus, résumé, où le voir) et un bouton « Des films dans le même esprit ». Les lauréats des prix sont lus dans les pages de palmarès de Wikipédia en français (`scripts/build_awards.py`), puis reliés à leur fiche TMDB grâce à Wikidata, ou par une recherche titre et année.
+Pour chaque prix, le lauréat est suivi des films nommés (jusqu'à dix), du mieux au moins bien noté sur TMDB ; pour le thriller et le western, des dix films les mieux notés suivants. Gérardmer et Avoriaz n'ont que leur lauréat : Wikipédia ne liste pas les films en compétition. Le palmarès s'affiche par décennie. Chaque film a sa fiche (prix et nominations, résumé, où le voir) et un bouton « Des films dans le même esprit ». Les lauréats des prix sont lus dans les pages de palmarès de Wikipédia en français (`scripts/build_awards.py`), puis reliés à leur fiche TMDB grâce à Wikidata, ou par une recherche titre et année (toujours le cas des nommés : Wikimedia limite fortement le nombre de requêtes). Les nommés introuvables sur TMDB sont omis.
 
 ## L'algorithme
 

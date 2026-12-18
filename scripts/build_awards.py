@@ -41,6 +41,7 @@ PAGES = [
 # comme un prix qui récompenserait les films de l'année écoulée.
 TOPS = [('thriller', 'Thriller', 53, 7.2), ('western', 'Western', 37, 6.9)]
 FILMS = os.path.join(ROOT, 'public', 'data', 'films.json')
+NEXT = 10  # nommés ou suivants montrés après le lauréat, au plus
 # Repères qui doivent apparaître : (prix, catégorie, année de cérémonie, identifiant TMDB)
 ANCHORS = [('oscar', 'film', 2020, 496243), ('oscar', 'intl', 2020, 496243), ('cesar', 'film', 2024, 915935),
            ('oscar', 'anim', 2002, 808), ('fant', 'gerardmer', 2015, 270303), ('sf', 'saturn', 2010, 19995),
@@ -105,10 +106,22 @@ def section(w, name):
     return rest[:e.start()] if e else rest
 
 
+def title_of(chunk):
+    """(cible du lien, titre affiché) du premier titre en italique d'un morceau de wikitexte, ou None."""
+    t = LINK.search(chunk)
+    if t: return t.group(1).strip(), clean(t.group(2) or re.sub(r'\s*\(.*?\)$', '', t.group(1)))
+    t = PLAIN.search(chunk)
+    return (None, clean(t.group(1))) if t else None
+
+
 def winners(w, name):
-    """[(année de cérémonie, cible du lien Wikipédia ou None, titre affiché)]"""
+    """[(année de cérémonie, cible du lien Wikipédia ou None, titre affiché, rang)] : rang 0 pour les lauréats,
+    1, 2… pour les nommés (lignes « ** » des listes, rangées suivantes des tableaux), dans l'ordre de la page."""
     s = re.sub(r'<ref[^>]*/>|<ref.*?</ref>', '', section(w, name), flags=re.S)
-    marks = [m for m in YEAR.finditer(s) if RECORD_START.match(s[s.rfind('\n', 0, m.start()) + 1:m.start()])]
+    # Une année ouvre un enregistrement en début de ligne de liste (« * ») ou de tableau, jamais dans un nommé
+    # (« ** ''[[1917 (film)|1917]]'' » est un film)
+    pre = lambda m: s[s.rfind('\n', 0, m.start()) + 1:m.start()]
+    marks = [m for m in YEAR.finditer(s) if RECORD_START.match(pre(m)) and '**' not in pre(m)]
     out = []
     for k, m in enumerate(marks):
         rec = s[m.end(): marks[k + 1].start() if k + 1 < len(marks) else len(s)]
@@ -120,13 +133,20 @@ def winners(w, name):
             found = [x for x in re.finditer(r"^\*\*\s*'''''\[\[([^\]|]+)(?:\|([^\]]+))?\]\]", rec, re.M)]
             # … ou sur la même ligne
             found = found or list(re.finditer(r"'''''\[\[([^\]|]+)(?:\|([^\]]+))?\]\]", head))
-            out += [(y, x.group(1).strip(), clean(x.group(2) or x.group(1))) for x in found]
-            continue
-        t = LINK.search(head)
-        if t: out.append((y, t.group(1).strip(), clean(t.group(2) or re.sub(r'\s*\(.*?\)$', '', t.group(1))))); continue
-        t = PLAIN.search(head)
-        if t: out.append((y, None, clean(t.group(1))))
-        else: print('  illisible', name, y, head[:80].replace('\n', ' '))
+            out += [(y, x.group(1).strip(), clean(x.group(2) or x.group(1)), 0) for x in found]
+            won = {x.group(1).strip() for x in found}
+        else:
+            t = title_of(head)
+            if not t: print('  illisible', name, y, head[:80].replace('\n', ' ')); continue
+            out.append((y, *t, 0))
+            won = {t[0] or t[1]}
+        # Les nommés
+        r = 0
+        for chunk in re.split(r'\n\*\*+|\n\|-+', rec)[1:]:
+            t = title_of(chunk)
+            if not t or (t[0] or t[1]) in won: continue
+            r += 1
+            out.append((y, *t, r))
     return out
 
 
@@ -198,16 +218,22 @@ def top_rated(t):
     for key, gname, gid, floor in TOPS:
         bit = 1 << G.index(gname)
         for fy in range(FIRST - 1, last + 1):
+            # Le premier doit dépasser la note minimale ; les dix suivants sont montrés quelle que soit leur note
             c = [i for i in range(len(d['tmdb'])) if d['year'][i] == fy and d['genre'][i] & bit and not d['genre'][i] & docu
-                 and d['runtime'][i] >= 60 and d['note'][i] >= floor and d['votes'][i] >= (2000 if i in est else 500)]
-            for i in sorted(c, key=lambda i: -d['note'][i])[:10]:
+                 and d['runtime'][i] >= 60 and d['votes'][i] >= (2000 if i in est else 500)]
+            r = 0
+            for i in sorted(c, key=lambda i: -d['note'][i]):
+                if r == 0 and d['note'][i] < floor: break
                 x = t.call(f"/movie/{d['tmdb'][i]}", language='fr-FR')
                 # Le genre doit aussi être celui de TMDB : MovieLens classe « thriller » des films comme Spotlight
                 if not x or gid not in [g['id'] for g in x.get('genres', [])]: continue
-                out.append({'y': fy + 1, 'a': key, 'c': 'top', 'id': x['id'], 't': x.get('title') or d['title'][i],
-                            'fy': fy, 'p': x.get('poster_path') or '', 'n': d['note'][i]})
-                break
-        print(f'{key:8} {sum(e["a"] == key for e in out):3} années')
+                e = {'y': fy + 1, 'a': key, 'c': 'top', 'id': x['id'], 't': x.get('title') or d['title'][i],
+                     'fy': fy, 'p': x.get('poster_path') or ''}
+                if r: e['r'] = r
+                out.append(e)
+                r += 1
+                if r > NEXT: break
+        print(f'{key:8} {sum(e["a"] == key and "r" not in e for e in out):3} années')
     return out
 
 
@@ -221,34 +247,49 @@ def main():
     for a, c, page, sec in PAGES:
         w = wiki(net, {'action': 'parse', 'page': page, 'prop': 'wikitext', 'redirects': 1})['parse']['wikitext']
         ws = [x for x in winners(w, sec) if x[0] >= FIRST]
-        print(f'{a:6} {c:9} {len(ws):3} lauréats depuis {FIRST}')
+        print(f'{a:6} {c:9} {sum(x[3] == 0 for x in ws):3} lauréats et {sum(x[3] > 0 for x in ws):4} nommés depuis {FIRST}')
         rows += [(a, c, *x) for x in ws]
-    linked = wikidata_tmdb(net, [r[3] for r in rows if r[3]])
+    # Lien Wikidata pour les lauréats ; les nommés, bien plus nombreux, sont cherchés sur TMDB par titre et année
+    # (Wikimedia n'accepte que quelques requêtes par minute)
+    linked = wikidata_tmdb(net, [r[3] for r in rows if r[3] and r[5] == 0])
     out, missing = [], []
-    for a, c, y, target, title in rows:
+    for a, c, y, target, title, r in rows:
         i = linked.get(target) if target else None
         d = t.call(f'/movie/{i}', language='fr-FR') if i else None
         if not d or not d.get('id'):
             i = t.search(title, y)
             d = t.call(f'/movie/{i}', language='fr-FR') if i else None
         if not d or not d.get('id'):
-            missing.append((a, c, y, title)); continue
+            missing.append((a, c, y, title, r)); continue
         fy = int((d.get('release_date') or '0')[:4] or 0) or None
         if fy and not (y - 4 <= fy <= y):
             print('  année suspecte', a, c, y, title, '->', d['id'], d.get('title'), fy)
+            if r: continue  # un nommé mal identifié est simplement omis
+        va, vc = d.get('vote_average') or 0, d.get('vote_count') or 0
         out.append({'y': y, 'a': a, 'c': c, 'id': d['id'], 't': d.get('title') or d.get('original_title') or title,
-                    'fy': fy, 'p': d.get('poster_path') or ''})
+                    'fy': fy, 'p': d.get('poster_path') or '', 'r': r, 's': (va * vc + 6.5 * 300) / (vc + 300)})
+    # Les nommés, du mieux noté (note TMDB pondérée par le nombre de votes) au moins bien noté
+    groups = {}
+    for e in out: groups.setdefault((e['y'], e['a'], e['c']), []).append(e)
+    out = []
+    for g in groups.values():
+        win = {e['id'] for e in g if e['r'] == 0}
+        out += [{k: v for k, v in e.items() if k not in ('r', 's')} for e in g if e['r'] == 0]
+        noms = sorted((e for e in g if e['r'] and e['id'] not in win), key=lambda e: -e['s'])[:NEXT]
+        out += [{**{k: v for k, v in e.items() if k not in ('r', 's')}, 'r': k + 1} for k, e in enumerate(noms)]
     out += top_rated(t)
     seen, uniq = set(), []
-    for e in sorted(out, key=lambda e: (-e['y'], e['a'], e['c'], e['id'])):
+    for e in sorted(out, key=lambda e: (-e['y'], e['a'], e['c'], e.get('r', 0), e['id'])):
         k = (e['y'], e['a'], e['c'], e['id'])
         if k not in seen: seen.add(k); uniq.append(e)
     for a, c, y, i in ANCHORS:
-        ok = any(e['a'] == a and e['c'] == c and e['y'] == y and e['id'] == i for e in uniq)
+        ok = any(e['a'] == a and e['c'] == c and e['y'] == y and e['id'] == i and 'r' not in e for e in uniq)
         print('repère', a, c, y, i, 'OK' if ok else 'ABSENT')
-    for m in missing: print('non trouvé sur TMDB :', *m)
+    for m in missing:
+        if not m[-1]: print('lauréat non trouvé sur TMDB :', *m)
+    print(sum(1 for m in missing if m[-1]), 'nommés non trouvés sur TMDB (omis)')
     json.dump({'source': 'Wikipédia (palmarès), carte des goûts Popcorn (mieux notés) et TMDB (fiches)', 'awards': uniq}, open(OUT, 'w'), ensure_ascii=False, separators=(',', ':'))
-    print(len(uniq), 'prix ->', OUT)
+    print(sum('r' not in e for e in uniq), 'lauréats et', sum('r' in e for e in uniq), 'suivants ->', OUT)
 
 
 if __name__ == '__main__':
