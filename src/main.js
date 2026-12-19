@@ -342,7 +342,6 @@ async function loadDemo() {
   } catch (e) { if (e instanceof KeyError) fail(e) }
 }
 const stage = () => demo ? `${poster(demo[0], 'w342')}<span class="vs">VS</span>${poster(demo[1], 'w342')}` : `${blank()}<span class="vs">VS</span>${blank()}`;
-const radio = (nm, v, label, sub) => `<label><input type="radio" name="${nm}" value="${v}"${String(nm === 'start' && prefs.night === 'nanar' && prefs.start === 'film' ? 'surprise' : prefs[nm]) === String(v) ? ' checked' : ''}><span>${label}${sub ? `<small>${sub}</small>` : ''}</span></label>`;
 
 function filmPanel() {
   const l = prefs.liked;
@@ -356,45 +355,64 @@ function stylePanel() {
 const pill = (nm, v, label) => `<label class="pill"><input type="radio" name="${nm}" value="${v}"${String(prefs[nm]) === String(v) ? ' checked' : ''}><span>${label}</span></label>`;
 const pillCheck = (id, label) => `<label class="pill"><input type="checkbox" id="${id}"${prefs[id] ? ' checked' : ''}><span>${label}</span></label>`;
 const RESUME = { duel: 'Reprendre la partie', reveal: 'Revoir le pronostic', list: 'Revoir les suggestions', fiche: 'Revoir les suggestions' };
+// Petites icônes dessinées à la main pour les tuiles de départ
+const ICON = {
+  film: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.5s-7.5-4.4-7.5-10A4.3 4.3 0 0 1 12 7.6a4.3 4.3 0 0 1 7.5 2.9c0 5.6-7.5 10-7.5 10z"/></svg>',
+  style: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="2"/><rect x="13.5" y="3.5" width="7" height="7" rx="2"/><rect x="3.5" y="13.5" width="7" height="7" rx="2"/><rect x="13.5" y="13.5" width="7" height="7" rx="3.5"/></svg>',
+  surprise: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="4"/><circle cx="8.5" cy="8.5" r="1.4" class="f"/><circle cx="15.5" cy="15.5" r="1.4" class="f"/><circle cx="12" cy="12" r="1.4" class="f"/><circle cx="15.5" cy="8.5" r="1.4" class="f"/><circle cx="8.5" cy="15.5" r="1.4" class="f"/></svg>',
+  prize: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3.5h8v5a4 4 0 0 1-8 0z"/><path d="M8 5H4.5v1.5A3.5 3.5 0 0 0 8 10M16 5h3.5v1.5A3.5 3.5 0 0 1 16 10M12 12.5v4M8.5 20.5h7M9.5 16.5h5v4h-5z"/></svg>'
+};
+const tileStart = (v, label, sub) => `<label class="stile"><input type="radio" name="start" value="${v}"${(prefs.night === 'nanar' && prefs.start === 'film' ? 'surprise' : prefs.start) === v ? ' checked' : ''}><span>${ICON[v]}<b>${label}</b><small>${sub}</small></span></label>`;
+// Résumé des filtres, affiché sur la ligne repliée
+const filterSum = () => [prefs.era ? `Depuis ${prefs.era}` : 'Toutes époques', prefs.time ? `${dur(prefs.time).replace(' 00', '')} max` : 'Toute durée', prefs.french ? 'Français' : '', prefs.kids ? 'Avec des enfants' : ''].filter(Boolean).join(' · ');
 function home() {
   const back = S && S.screen === 'home' && S.prev ? RESUME[S.prev] : '';
   const nanar = prefs.night === 'nanar', start = nanar && prefs.start === 'film' ? 'surprise' : prefs.start;
-  return `<nav class="homenav"><button class="ghost sm" type="button" data-act="weekly">Sélection de la semaine</button><button class="ghost sm" type="button" data-act="awards">Palmarès des prix</button></nav>
-<section class="home">
-  <div class="intro">
-    <h1>Popcorn</h1>
-    <p class="lede">Le film de ce soir, en six duels d’affiches. Ou tout de suite, à partir d’un film ou d’un genre.</p>
-    <div id="weekcard">${weekCard()}</div>
+  const tuned = prefs.era || prefs.time || prefs.french || prefs.kids;
+  return `<section class="home${nanar ? ' is-nanar' : ''}">
+  <div class="hhero">
+    <h1>Le film de ce soir,<br><span>en six duels.</span></h1>
+    <p class="lede">Choisissez entre deux affiches, six fois de suite. Popcorn devine le film qu’il vous faut, et vous dit où le voir.</p>
     <div class="stage" aria-hidden="true">${stage()}</div>
-    <ol class="how">
-      <li><span><b>Six duels.</b> Deux films de votre coin de cinéma, deux ambiances : sombre ou drôle, tendu ou contemplatif.</span></li>
-      <li><span><b>Des centaines de films sortent de la course</b> à chaque choix.</span></li>
-      <li><span><b>Le dernier en lice</b> est notre pronostic, avec où le voir.</span></li>
-    </ol>
   </div>
   <form id="setup" class="setup">
-    <fieldset class="step"><legend><span class="num">1</span>Ce soir, on veut…</legend><div class="seg seg2">
-      ${radio('night', 'good', 'Un bon film', 'Noté 7/10 ou plus')}
-      ${radio('night', 'nanar', 'Un nanar', 'Les ratés cultes')}
+    <fieldset class="mode"><legend>Ce soir, on veut…</legend><div class="switch">
+      <label><input type="radio" name="night" value="good"${nanar ? '' : ' checked'}><span>Un bon film <small>noté 7/10 ou plus</small></span></label>
+      <label><input type="radio" name="night" value="nanar"${nanar ? ' checked' : ''}><span>Un nanar <small>les ratés cultes</small></span></label>
     </div></fieldset>
-    <fieldset class="step"><legend><span class="num">2</span>On part de…</legend><div class="seg ${nanar ? 'seg2' : 'seg3'}">
-      ${nanar ? '' : radio('start', 'film', 'Un film', 'Qu’on a aimé')}
-      ${radio('start', 'style', 'Un genre', nanar ? 'Action, SF…' : 'Comédie, polar…')}
-      ${radio('start', 'surprise', 'Surprends-nous', 'Tous les genres')}
+    <fieldset class="step"><legend>On part de…</legend><div class="stiles${nanar ? ' two' : ''}">
+      ${nanar ? '' : tileStart('film', 'Un film', 'qu’on a aimé')}
+      ${tileStart('style', 'Un genre', nanar ? 'action, SF…' : 'comédie, polar…')}
+      ${tileStart('surprise', 'Surprends-nous', 'tous les genres')}
     </div>
     <div class="panel" id="p-film"${start === 'film' ? '' : ' hidden'}>${filmPanel()}</div>
     <div class="panel" id="p-style"${start === 'style' ? '' : ' hidden'}>${stylePanel()}</div></fieldset>
-    <fieldset class="step"><legend><span class="num">3</span>Filtres</legend><div class="filters">
+    <details class="fdet"${tuned ? ' open' : ''}><summary><span class="flab0">Filtres</span><span class="fsum">${filterSum()}</span></summary><div class="filters">
       <div class="frow"><span class="flab">Époque</span><div class="pills">${pill('era', 0, 'Toutes')}${pill('era', 2010, 'Depuis 2010')}${pill('era', 2020, 'Depuis 2020')}</div></div>
       <div class="frow"><span class="flab">Durée</span><div class="pills">${pill('time', 0, 'Peu importe')}${pill('time', 120, '2 h max')}${pill('time', 105, '1 h 45 max')}</div></div>
       <div class="frow"><span class="flab">Options</span><div class="pills">${pillCheck('french', 'Films français')}${pillCheck('kids', 'Avec des enfants')}</div></div>
-    </div></fieldset>
+    </div></details>
     <div class="actions">
       <button class="go" type="submit">${nanar ? 'Que le navet commence' : 'Lancer les 6 duels'}</button>
       <button class="ghost big" type="button" data-act="direct">Suggestions directes</button>
     </div>
     ${back ? `<button class="link resume" type="button" data-act="resume">${back}</button>` : ''}
   </form>
+  <section class="disc" aria-label="À découvrir">
+    <h2 class="sec">À découvrir</h2>
+    <div class="dgrid">
+      <div id="weekcard">${weekCard()}</div>
+      <button class="dcard awcard" type="button" data-act="awards"><span class="dico">${ICON.prize}</span><span class="wtxt"><span class="kicker">Palmarès des prix</span><b>Les films primés, année par année</b><span class="dsub">Oscars, César, Gérardmer, Saturn… avec les nommés.</span><span class="wgo">Ouvrir le palmarès →</span></span></button>
+    </div>
+  </section>
+  <section class="howto" aria-label="Comment ça marche">
+    <h2 class="sec">Comment ça marche</h2>
+    <ol class="how">
+      <li><span><b>Six duels.</b> Deux films de votre coin de cinéma, deux ambiances : sombre ou drôle, tendu ou contemplatif.</span></li>
+      <li><span><b>Des centaines de films sortent de la course</b> à chaque choix.</span></li>
+      <li><span><b>Le dernier en lice</b> est notre pronostic, avec la plateforme où le voir.</span></li>
+    </ol>
+  </section>
 </section>
 <footer class="site-foot">
   <p class="note">${seen.size ? `${seen.size} film${seen.size > 1 ? 's' : ''} déjà vu${seen.size > 1 ? 's' : ''}, écarté${seen.size > 1 ? 's' : ''} · <button type="button" class="link" data-act="reset-seen">Tout remettre en jeu</button> · ` : ''}<button type="button" class="link" data-act="key">Clé TMDB</button></p>
@@ -578,8 +596,8 @@ function reveal(g) {
 </section>`;
 }
 
-// Barre du haut, sur tous les écrans sauf l'accueil
-const topbar = scr => `<header class="top"><button class="brand" type="button" data-act="home" aria-label="Popcorn, retour à l’accueil">Popcorn</button>${scr === 'key' && !apiKey ? '' : `<nav class="nav">${scr === 'weekly' ? '' : '<button class="ghost sm" type="button" data-act="weekly">Sélection</button>'}${scr === 'awards' ? '' : '<button class="ghost sm" type="button" data-act="awards">Palmarès</button>'}<button class="ghost sm" type="button" data-act="home">Accueil</button></nav>`}</header>`;
+// Barre du haut, sur tous les écrans
+const topbar = scr => `<header class="top"><button class="brand" type="button" data-act="home" aria-label="Popcorn, retour à l’accueil">Popcorn</button>${scr === 'key' && !apiKey ? '' : `<nav class="nav">${scr === 'weekly' ? '' : '<button class="ghost sm" type="button" data-act="weekly">Sélection</button>'}${scr === 'awards' ? '' : '<button class="ghost sm" type="button" data-act="awards">Palmarès</button>'}${scr === 'home' ? '' : '<button class="ghost sm" type="button" data-act="home">Accueil</button>'}</nav>`}</header>`;
 
 // Suggestions directes
 const filtersLine = g => [g.nanar ? 'Nanars' : 'Bons films', g.era ? `depuis ${g.era}` : '', g.french ? 'français' : '', g.time ? `${dur(g.time).replace(' 00', '')} max` : '', g.kids ? 'avec des enfants' : ''].filter(Boolean).join(' · ');
@@ -694,7 +712,7 @@ function weekRange(i) {
 function weekCard() {
   if (!WKS.data) return '';
   const w = weekOf(WKS.cur);
-  return `<button class="weekcard" type="button" data-act="weekly"><span class="wposters" aria-hidden="true">${w.f.slice(0, 3).map(f => `<img src="${IMG}w185${esc(f.p)}" alt="" loading="lazy">`).join('')}</span><span class="wtxt"><span class="kicker">Sélection de la semaine</span><b>${esc(w.t)}</b><span class="wgo">Voir les ${w.f.length} films →</span></span></button>`;
+  return `<button class="dcard weekcard" type="button" data-act="weekly"><span class="wposters" aria-hidden="true">${w.f.slice(0, 4).map(f => `<img src="${IMG}w185${esc(f.p)}" alt="" loading="lazy">`).join('')}</span><span class="wtxt"><span class="kicker">Sélection de la semaine</span><b>${esc(w.t)}</b><span class="dsub">${w.f.length} films bien notés mais peu vus.</span><span class="wgo">Voir la sélection →</span></span></button>`;
 }
 async function openWeekly() {
   if (busy) return;
@@ -795,7 +813,7 @@ function render() {
   const g = S;
   const scr = !apiKey || view === 'key' ? 'key' : view === 'loading' ? 'loading' : view === 'awards' || view === 'afiche' || view === 'weekly' ? view : !g ? 'home' : g.screen;
   const body = scr === 'key' ? keyScreen() : scr === 'loading' ? loading() : scr === 'home' ? home() : scr === 'reveal' ? reveal(g) : scr === 'list' ? listScreen(g) : scr === 'fiche' ? fiche(g) : scr === 'awards' ? awardsScreen() : scr === 'weekly' ? weeklyScreen() : scr === 'afiche' ? awardFiche() : duel(g);
-  app.innerHTML = (scr === 'home' ? '' : topbar(scr)) + body;
+  app.innerHTML = topbar(scr) + body;
   const k = scr === 'afiche' ? `afiche-${AWS.cur}` : scr === 'weekly' ? `weekly-${WKS.i}` : g && !['key', 'loading', 'home', 'awards'].includes(scr) ? `${scr}-${g.round}-${g.cur ?? ''}` : scr;
   if (k !== lastScreen) {
     window.scrollTo(0, 0);
@@ -964,6 +982,8 @@ app.addEventListener('change', e => {
   else if (t.id === 'kids') prefs.kids = t.checked;
   else return;
   savePrefs();
+  const fs = app.querySelector('.fsum');
+  if (fs) fs.textContent = filterSum();
 });
 app.addEventListener('input', e => {
   const t = e.target;
