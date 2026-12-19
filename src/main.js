@@ -359,11 +359,12 @@ const RESUME = { duel: 'Reprendre la partie', reveal: 'Revoir le pronostic', lis
 function home() {
   const back = S && S.screen === 'home' && S.prev ? RESUME[S.prev] : '';
   const nanar = prefs.night === 'nanar', start = nanar && prefs.start === 'film' ? 'surprise' : prefs.start;
-  return `<nav class="homenav"><button class="ghost sm" type="button" data-act="awards">Palmarès des prix</button></nav>
+  return `<nav class="homenav"><button class="ghost sm" type="button" data-act="weekly">Sélection de la semaine</button><button class="ghost sm" type="button" data-act="awards">Palmarès des prix</button></nav>
 <section class="home">
   <div class="intro">
     <h1>Popcorn</h1>
     <p class="lede">Le film de ce soir, en six duels d’affiches. Ou tout de suite, à partir d’un film ou d’un genre.</p>
+    <div id="weekcard">${weekCard()}</div>
     <div class="stage" aria-hidden="true">${stage()}</div>
     <ol class="how">
       <li><span><b>Six duels.</b> Deux films de votre coin de cinéma, deux ambiances : sombre ou drôle, tendu ou contemplatif.</span></li>
@@ -578,7 +579,7 @@ function reveal(g) {
 }
 
 // Barre du haut, sur tous les écrans sauf l'accueil
-const topbar = scr => `<header class="top"><button class="brand" type="button" data-act="home" aria-label="Popcorn, retour à l’accueil">Popcorn</button>${scr === 'key' && !apiKey ? '' : `<nav class="nav">${scr === 'awards' ? '' : '<button class="ghost sm" type="button" data-act="awards">Palmarès</button>'}<button class="ghost sm" type="button" data-act="home">Accueil</button></nav>`}</header>`;
+const topbar = scr => `<header class="top"><button class="brand" type="button" data-act="home" aria-label="Popcorn, retour à l’accueil">Popcorn</button>${scr === 'key' && !apiKey ? '' : `<nav class="nav">${scr === 'weekly' ? '' : '<button class="ghost sm" type="button" data-act="weekly">Sélection</button>'}${scr === 'awards' ? '' : '<button class="ghost sm" type="button" data-act="awards">Palmarès</button>'}<button class="ghost sm" type="button" data-act="home">Accueil</button></nav>`}</header>`;
 
 // Suggestions directes
 const filtersLine = g => [g.nanar ? 'Nanars' : 'Bons films', g.era ? `depuis ${g.era}` : '', g.french ? 'français' : '', g.time ? `${dur(g.time).replace(' 00', '')} max` : '', g.kids ? 'avec des enfants' : ''].filter(Boolean).join(' · ');
@@ -663,11 +664,62 @@ function FX(id) {
   const i = DATA?.byTmdb.get(id);
   if (i !== undefined) return F(i);
   if (!FILMSX.has(id)) {
-    const e = AWS.data?.find(x => x.id === id) || {};
+    const e = AWS.data?.find(x => x.id === id) || WKS.data?.weeks.flatMap(w => w.f).find(x => x.id === id) || {};
     FILMSX.set(id, { i: null, id, t: e.t || '', y: e.fy, p: '', poster: e.p || '', g: [], va: 0, x: axes([]) });
   }
   return FILMSX.get(id);
 }
+// Sélection de la semaine : un thème et huit films à découvrir, préparés d'avance (scripts/build_weekly.py).
+// La même pour tout le monde ; elle change chaque lundi.
+const WKS = { data: null, i: 0, cur: 0, scrollY: 0, p: null };
+const DAY = 864e5;
+function loadWeekly() {
+  WKS.p ??= fetch(`${import.meta.env.BASE_URL}data/weekly.json`).then(r => { if (!r.ok) throw new Error(`weekly ${r.status}`); return r.json() }).then(j => {
+    const [y, m, d] = j.start.split('-').map(Number), now = new Date();
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    // Semaines écoulées depuis le premier lundi (arrondi : les changements d'heure décalent d'une heure)
+    const n = Math.max(0, Math.floor(Math.round((today - new Date(y, m - 1, d)) / DAY) / 7));
+    Object.assign(WKS, { data: j, start: new Date(y, m - 1, d), cur: n, i: n });
+    return j;
+  }).catch(e => { WKS.p = null; throw e });
+  return WKS.p;
+}
+// Au-delà des semaines préparées, les sélections recommencent depuis le début
+const weekOf = i => WKS.data.weeks[i % WKS.data.weeks.length];
+function weekRange(i) {
+  const a = new Date(WKS.start.getTime() + i * 7 * DAY + 12 * 36e5), b = new Date(a.getTime() + 6 * DAY);
+  const day = x => x.getDate() === 1 ? '1er' : x.getDate(), mon = x => x.toLocaleDateString('fr-FR', { month: 'long' });
+  return a.getMonth() === b.getMonth() ? `du ${day(a)} au ${day(b)} ${mon(b)}` : `du ${day(a)} ${mon(a)} au ${day(b)} ${mon(b)}`;
+}
+function weekCard() {
+  if (!WKS.data) return '';
+  const w = weekOf(WKS.cur);
+  return `<button class="weekcard" type="button" data-act="weekly"><span class="wposters" aria-hidden="true">${w.f.slice(0, 3).map(f => `<img src="${IMG}w185${esc(f.p)}" alt="" loading="lazy">`).join('')}</span><span class="wtxt"><span class="kicker">Sélection de la semaine</span><b>${esc(w.t)}</b><span class="wgo">Voir les ${w.f.length} films →</span></span></button>`;
+}
+async function openWeekly() {
+  if (busy) return;
+  endCountdown(); parkGame();
+  try { await loadWeekly() } catch (e) { console.error(e); toast('Impossible de charger la sélection. Vérifiez la connexion.'); return }
+  WKS.i = WKS.cur; view = 'weekly'; render();
+}
+function weeklyScreen() {
+  const w = weekOf(WKS.i), i = WKS.i;
+  const tile = f => `<button class="tile" type="button" data-act="wopen" data-id="${f.id}">${poster({ id: f.id, t: f.t, y: f.fy, poster: f.p, x: axes([]) }, 'w342')}<span class="t">${esc(nice(f.t))}</span><span class="meta">${f.fy}${seen.has(f.id) ? ' · déjà vu' : ''}</span>${f.w ? `<span class="why">${esc(f.w)}</span>` : ''}</button>`;
+  return `<section class="list weekly">
+  <header class="lhead">
+    <p class="kicker">${i === WKS.cur ? 'Sélection de la semaine' : 'Sélection'} · ${weekRange(i)}</p>
+    <h2 tabindex="-1">${esc(w.t)}</h2>
+    <p class="sub">${esc(w.b)}</p>
+  </header>
+  <div class="grid">${w.f.map(tile).join('')}</div>
+  <nav class="wnav" aria-label="Autres semaines">
+    ${i > 0 ? '<button class="ghost" type="button" data-act="wprev">← Semaine précédente</button>' : '<span></span>'}
+    ${i < WKS.cur ? `<button class="ghost" type="button" data-act="wnext">Semaine suivante →</button>` : '<span class="wnext">Nouvelle sélection lundi</span>'}
+  </nav>
+  <p class="credit">Choisis parmi les films bien notés mais peu vus de la carte des goûts : chaque semaine un thème, jamais deux fois le même film. Fiches et affiches : <a href="https://www.themoviedb.org" target="_blank" rel="noopener noreferrer">TMDB</a>.</p>
+</section>`;
+}
+
 // La partie en cours reste de côté, pour pouvoir la reprendre depuis l'accueil
 function parkGame() { if (S && S.screen !== 'home') { S.prev = S.screen; S.screen = 'home' } }
 async function openAwards() {
@@ -719,11 +771,11 @@ function awardFiche() {
   const prizes = (AWS.data || []).filter(e => e.id === f.id).sort((a, b) => !!a.r - !!b.r || a.y - b.y || ORDER[a.a] - ORDER[b.a]);  // prix d'abord, puis nominations
   const isSeen = seen.has(f.id);
   return `<section class="reveal lit fiche">
-  <button class="ghost backlist" type="button" data-act="aback">← Retour au palmarès</button>
+  <button class="ghost backlist" type="button" data-act="aback">${AWS.from === 'weekly' ? '← Retour à la sélection' : '← Retour au palmarès'}</button>
   <div class="hero">
     ${poster(f)}
     <div class="txt">
-      <p class="kicker">Palmarès</p>
+      <p class="kicker">${AWS.from === 'weekly' ? `Sélection · ${esc(weekOf(WKS.i).t)}` : 'Palmarès'}</p>
       <h2 tabindex="-1">${esc(nice(f.t))}</h2>
       ${f.gn ? `<p class="meta">${metaLine(f)}</p><p class="meta">${genreLine(f)}</p>` : `<p class="meta">${f.y || ''}</p>`}
       <ul class="prizes">${prizes.map(e => `<li class="${e.r ? '' : 'won'}"><i class="dot b-${e.a}" aria-hidden="true"></i>${esc(awardLabel(e))}</li>`).join('')}</ul>
@@ -741,10 +793,10 @@ function awardFiche() {
 let lastScreen = '';
 function render() {
   const g = S;
-  const scr = !apiKey || view === 'key' ? 'key' : view === 'loading' ? 'loading' : view === 'awards' || view === 'afiche' ? view : !g ? 'home' : g.screen;
-  const body = scr === 'key' ? keyScreen() : scr === 'loading' ? loading() : scr === 'home' ? home() : scr === 'reveal' ? reveal(g) : scr === 'list' ? listScreen(g) : scr === 'fiche' ? fiche(g) : scr === 'awards' ? awardsScreen() : scr === 'afiche' ? awardFiche() : duel(g);
+  const scr = !apiKey || view === 'key' ? 'key' : view === 'loading' ? 'loading' : view === 'awards' || view === 'afiche' || view === 'weekly' ? view : !g ? 'home' : g.screen;
+  const body = scr === 'key' ? keyScreen() : scr === 'loading' ? loading() : scr === 'home' ? home() : scr === 'reveal' ? reveal(g) : scr === 'list' ? listScreen(g) : scr === 'fiche' ? fiche(g) : scr === 'awards' ? awardsScreen() : scr === 'weekly' ? weeklyScreen() : scr === 'afiche' ? awardFiche() : duel(g);
   app.innerHTML = (scr === 'home' ? '' : topbar(scr)) + body;
-  const k = scr === 'afiche' ? `afiche-${AWS.cur}` : g && !['key', 'loading', 'home', 'awards'].includes(scr) ? `${scr}-${g.round}-${g.cur ?? ''}` : scr;
+  const k = scr === 'afiche' ? `afiche-${AWS.cur}` : scr === 'weekly' ? `weekly-${WKS.i}` : g && !['key', 'loading', 'home', 'awards'].includes(scr) ? `${scr}-${g.round}-${g.cur ?? ''}` : scr;
   if (k !== lastScreen) {
     window.scrollTo(0, 0);
     if (scr === 'key') app.querySelector('#key')?.focus();
@@ -757,6 +809,7 @@ function render() {
   if (scr === 'fiche') watchFor(F(g.cur));
   if (scr === 'afiche') watchFor(FX(AWS.cur));
   if (scr === 'awards' && AWS.scrollY) { window.scrollTo(0, AWS.scrollY); AWS.scrollY = 0 }
+  if (scr === 'weekly' && WKS.scrollY) { window.scrollTo(0, WKS.scrollY); WKS.scrollY = 0 }
   if (scr === 'list' && g.scrollY) { window.scrollTo(0, g.scrollY); g.scrollY = 0 }
 }
 // Le compteur de films en course défile jusqu'à sa nouvelle valeur
@@ -841,8 +894,12 @@ const ACTS = {
   awards: () => openAwards(),
   afilter: b => { AWS.filter = b.dataset.f; AWS.decade = null; render() },
   adec: b => { AWS.decade = +b.dataset.d; render(); if (b.dataset.top) app.querySelector('.awards .decades')?.scrollIntoView({ block: 'start' }) },
-  aopen: b => { AWS.scrollY = window.scrollY; AWS.cur = +b.dataset.id; view = 'afiche'; render() },
-  aback: () => { view = 'awards'; render() },
+  aopen: b => { AWS.scrollY = window.scrollY; AWS.cur = +b.dataset.id; AWS.from = 'awards'; view = 'afiche'; render() },
+  aback: () => { view = AWS.from === 'weekly' ? 'weekly' : 'awards'; render() },
+  weekly: () => openWeekly(),
+  wprev: () => { WKS.i = Math.max(0, WKS.i - 1); render() },
+  wnext: () => { WKS.i = Math.min(WKS.cur, WKS.i + 1); render() },
+  wopen: b => { WKS.scrollY = window.scrollY; AWS.cur = +b.dataset.id; AWS.from = 'weekly'; view = 'afiche'; render() },
   aseen: () => { const f = FX(AWS.cur); if (seen.has(f.id)) seen.delete(f.id); else seen.add(f.id); saveSeen(); render() },
   alike: () => {
     const f = FX(AWS.cur);
@@ -975,4 +1032,6 @@ function toast(msg, label, fn) {
 
 document.fonts?.ready.then(fit);
 render();
+// La sélection de la semaine s'affiche sur l'accueil dès qu'elle est chargée
+loadWeekly().then(() => { const el = app.querySelector('#weekcard'); if (el) el.innerHTML = weekCard() }, () => null);
 if (apiKey) loadDemo();

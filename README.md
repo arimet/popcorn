@@ -11,6 +11,8 @@ Six duels d'affiches pour deviner le film de ce soir.
 
 Filtres : époque, durée, films français, « Avec des enfants ».
 
+**Sélection de la semaine** : chaque lundi, un thème et huit films à découvrir (« Le cinéma coréen », « Huis clos », « Westerns crépusculaires »…), la même pour tout le monde. Les films sont bien notés mais peu vus, jamais proposés deux fois, avec au plus trois films d'avant 1970 (sauf thème d'époque) ; la semaine de Noël et celle d'Halloween ont leur thème. Deux ans de sélections sont préparés d'avance par `scripts/build_weekly.py` dans `public/data/weekly.json` ; au-delà, elles recommencent depuis le début. On peut revenir aux semaines passées, pas aller aux suivantes.
+
 **Palmarès** : les films primés année par année depuis 1960 (année de la cérémonie), filtrables par prix :
 
 - **Oscars** : meilleur film, meilleur film international, meilleur film d'animation ;
@@ -61,6 +63,7 @@ python3 scripts/build_data.py ml-32m ml-25m public/data/films.json
 VITE_TMDB_KEY=… python3 scripts/tmdb_meta.py public/data/films.json tmdb_cache.json
 VITE_TMDB_KEY=… python3 scripts/tmdb_fetch.py public/data/films.json tmdb_full.jsonl
 python3 scripts/extend_catalog.py public/data/films.json tmdb_full.jsonl   # --eval pour mesurer la précision
+VITE_TMDB_KEY=… python3 scripts/build_weekly.py --dry   # nombre de films possibles par thème, puis sans --dry pour écrire weekly.json
 VITE_TMDB_KEY=… python3 scripts/build_awards.py --cache=awards_cache   # palmarès, à relancer après chaque cérémonie
 ```
 
