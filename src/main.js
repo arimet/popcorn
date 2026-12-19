@@ -371,10 +371,11 @@ function home() {
   const tuned = prefs.era || prefs.time || prefs.french || prefs.kids;
   return `<section class="home${nanar ? ' is-nanar' : ''}">
   <div class="hhero">
-    <h1>Le film de ce soir,<br><span>en six duels.</span></h1>
-    <p class="lede">Choisissez entre deux affiches, six fois de suite. Popcorn devine le film qu’il vous faut, et vous dit où le voir.</p>
-    <div class="stage" aria-hidden="true">${stage()}</div>
+    <h1>Le film de ce soir, <span>en six duels.</span></h1>
+    <p class="lede">Choisissez entre deux affiches, six fois de suite : Popcorn devine le film qu’il vous faut, et où le voir.</p>
   </div>
+  <div class="launch">
+  <div class="stage" aria-hidden="true">${stage()}</div>
   <form id="setup" class="setup">
     <fieldset class="mode"><legend>Ce soir, on veut…</legend><div class="switch">
       <label><input type="radio" name="night" value="good"${nanar ? '' : ' checked'}><span>Un bon film <small>noté 7/10 ou plus</small></span></label>
@@ -398,6 +399,7 @@ function home() {
     </div>
     ${back ? `<button class="link resume" type="button" data-act="resume">${back}</button>` : ''}
   </form>
+  </div>
   <section class="disc" aria-label="À découvrir">
     <h2 class="sec">À découvrir</h2>
     <div class="dgrid">
